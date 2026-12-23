@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "356755854747",
+    "project_id": "bark-android-b7ed4",
+    "storage_bucket": "bark-android-b7ed4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:356755854747:android:3e80640e28e4709d727d3e",
+        "android_client_info": {
+          "package_name": "com.wright.bark"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB9CAACfOWd7oxQLtd-ZStZ08KoOIfJMzA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
