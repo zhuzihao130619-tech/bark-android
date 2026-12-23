@@ -45,8 +45,11 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
         val group = d["group"] ?: ""
         val icon = d["icon"] ?: ""
         val prefs = HistoryStore.prefs(this)
-        val isArchive = d["isArchive"]?.toBooleanStrictOrNull()
-            ?: prefs.getBoolean("archive_by_default", true)
+        val isArchive = when (d["isArchive"]?.trim()?.lowercase()) {
+            "1", "true" -> true
+            "0", "false" -> false
+            else -> null
+        } ?: prefs.getBoolean("archive_by_default", true)
         if (isArchive) HistoryStore.add(this, title, subtitle, body, url, group, icon)
         ensureChannel()
         // Tapping the notification opens the app on the history tab.

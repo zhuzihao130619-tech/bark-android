@@ -11,11 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 
 // MIT License — Copyright (c) 2018 Feng (Finb/Bark). UI ported from the iOS original.
@@ -70,11 +68,9 @@ fun BarkTheme(
     content: @Composable () -> Unit
 ) {
     val c = if (darkTheme) dark() else light()
-    // Fixed fontScale=0.92: ignores system font enlargement and keeps the replica UI compact.
-    val density = LocalDensity.current
+    // Font scale follows the system setting.
     CompositionLocalProvider(
         LocalBark provides c,
-        LocalDensity provides Density(density.density, fontScale = 0.92f),
         // No Android stretch overscroll glow (iOS-like scrolling feel).
         LocalOverscrollConfiguration provides null
     ) {

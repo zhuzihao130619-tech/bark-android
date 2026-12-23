@@ -69,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -293,11 +292,10 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
     Row(
         modifier.fillMaxWidth().navigationBarsPadding()
             .padding(horizontal = 20.dp).padding(bottom = 8.dp)
-            .height(58.dp)
-            .shadow(8.dp, RoundedCornerShape(29.dp))
-            .clip(RoundedCornerShape(29.dp))
+            .height(62.dp)
+            .clip(RoundedCornerShape(31.dp))
             .background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(29.dp))
+            .border(0.5.dp, c.border, RoundedCornerShape(31.dp))
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -306,7 +304,7 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.width(88.dp).fillMaxHeight()
-                    .clip(RoundedCornerShape(25.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(if (selected) c.tabSelectedBg else Color.Transparent)
                     .pressClickable(pressedAlpha = 0.64f) { onTab(i) },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -482,7 +480,7 @@ fun HomePage(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (granted) "通知权限已开启" else "通知权限未开启",
-                        fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text
                     )
                     Text(
                         if (granted) "现在可以正常接收消息推送" else "开启后才能正常接收消息推送",
@@ -508,7 +506,7 @@ fun HomePage(
 
         // Example card — code panel shows the truncated key only; copy/test use the full token.
         CardBox {
-            Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
+            Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
             Spacer(Modifier.height(14.dp))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
@@ -686,7 +684,7 @@ fun HomePage(
 
         // Documents card
         CardBox {
-            Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
+            Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
             Spacer(Modifier.height(6.dp))
             Text("查看推送参数和常见问题", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary)
             Spacer(Modifier.height(14.dp))

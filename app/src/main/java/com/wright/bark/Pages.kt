@@ -538,7 +538,7 @@ fun MessageCard(
                 Spacer(Modifier.height(6.dp))
             }
             if (item.subtitle.isNotBlank()) {
-                Text(item.subtitle, fontSize = 16.sp, fontWeight = FontWeight.Normal, color = c.text)
+                Text(item.subtitle, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
                 Spacer(Modifier.height(6.dp))
             }
             if (item.body.isNotBlank())
@@ -547,7 +547,7 @@ fun MessageCard(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     item.url, fontSize = 14.sp, fontWeight = FontWeight.Normal,
-                    color = c.blueDarken1, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.height(8.dp))
