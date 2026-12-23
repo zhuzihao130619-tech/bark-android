@@ -1,0 +1,66 @@
+package com.wright.bark
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+
+data class MessageItem(
+    val id: Long, val title: String, val subtitle: String, val body: String,
+    val url: String, val group: String, val icon: String, val time: Long, val pinned: Boolean
+)
+
+/** SQLite persistence (prompt allows SQLite instead of Room); migrates legacy SharedPreferences JSON once. */
+object HistoryStore {
+    private class Helper(c: Context) : SQLiteOpenHelper(c, "bark.db", null, 1) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,subtitle TEXT,body TEXT,url TEXT,grp TEXT,icon TEXT,time INTEGER,pinned INTEGER DEFAULT 0)")
+        }
+        override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
+    }
+    private var helper: Helper? = null
+    @Synchronized private fun db(c: Context): SQLiteDatabase {
+        if (helper == null) { helper = Helper(c.applicationContext); migrate(c) }
+        return helper!!.writableDatabase
+    }
+    private fun migrate(c: Context) {
+        val p = c.getSharedPreferences("bark", Context.MODE_PRIVATE)
+        if (p.getBoolean("migrated_sqlite", false)) return
+        try {
+            val arr = JSONArray(p.getString("history", "[]") ?: "[]")
+            val d = helper!!.writableDatabase
+            for (i in arr.length() - 1 downTo 0) {
+                val o = arr.getJSONObject(i)
+                d.insert("messages", null, ContentValues().apply {
+                    put("title", o.optString("title")); put("subtitle", o.optString("subtitle"))
+                    put("body", o.optString("body")); put("url", o.optString("url"))
+                    put("grp", o.optString("group")); put("icon", o.optString("icon"))
+                    put("time", o.optLong("time", System.currentTimeMillis())); put("pinned", 0)
+                })
+            }
+        } catch (_: Exception) {}
+        p.edit().putBoolean("migrated_sqlite", true).apply()
+    }
+    @Synchronized fun add(c: Context, title: String, subtitle: String, body: String, url: String, group: String, icon: String) {
+        db(c).insert("messages", null, ContentValues().apply {
+            put("title", title); put("subtitle", subtitle); put("body", body); put("url", url)
+            put("grp", group); put("icon", icon); put("time", System.currentTimeMillis()); put("pinned", 0)
+        })
+    }
+    @Synchronized fun list(c: Context): List<MessageItem> {
+        val out = mutableListOf<MessageItem>()
+        db(c).rawQuery("SELECT id,title,subtitle,body,url,grp,icon,time,pinned FROM messages ORDER BY pinned DESC,time DESC LIMIT 500", null).use { cur ->
+            while (cur.moveToNext()) out += MessageItem(cur.getLong(0), cur.getString(1) ?: "", cur.getString(2) ?: "",
+                cur.getString(3) ?: "", cur.getString(4) ?: "", cur.getString(5) ?: "", cur.getString(6) ?: "",
+                cur.getLong(7), cur.getInt(8) == 1)
+        }
+        return out
+    }
+    @Synchronized fun delete(c: Context, id: Long) { db(c).delete("messages", "id=?", arrayOf(id.toString())) }
+    @Synchronized fun setPinned(c: Context, id: Long, pinned: Boolean) {
+        db(c).update("messages", ContentValues().apply { put("pinned", if (pinned) 1 else 0) }, "id=?", arrayOf(id.toString()))
+    }
+    @Synchronized fun clear(c: Context) { db(c).delete("messages", null, null) }
+    fun prefs(c: Context) = c.getSharedPreferences("bark", Context.MODE_PRIVATE)
+}
