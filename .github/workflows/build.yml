@@ -26,8 +26,26 @@ jobs:
             fi
           fi
       - name: Build debug APK
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: ./gradlew assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: bark-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Render real-UI preview screenshot (Roborazzi)
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          ./gradlew recordRoborazziDebug --no-daemon
+          echo "--- screenshot outputs ---"
+          find app/build -path '*roborazzi*' -name '*.png' -exec ls -lh {} \;
+          mkdir -p preview-out
+          PNG=$(find app/build -path '*roborazzi*' -name '*.png' | head -n 1)
+          test -n "$PNG"
+          cp "$PNG" preview-out/bark-preview.png
+          ls -lh preview-out/bark-preview.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bark-preview
+          path: preview-out/bark-preview.png

@@ -1,5 +1,7 @@
 package com.wright.bark
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -11,9 +13,20 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+
+// MIT License — Copyright (c) 2018 Feng (Finb/Bark). UI ported from the iOS original.
+//
+// Font: Inter is the intended Latin/digit face. No font binary is bundled (no
+// unverified downloads); BarkFontFamily falls back to the system sans-serif,
+// and CJK always falls back to the system default. To enable real Inter later,
+// drop inter_regular/medium/bold into res/font and build a FontFamily from them
+// here — every Text in the app already goes through the theme typography /
+// explicit sizes, so no call-site changes would be needed.
+val BarkFontFamily: FontFamily = FontFamily.SansSerif
 
 data class BarkColors(
     val background: Color, val card: Color, val blue: Color, val blueDarken1: Color,
@@ -21,50 +34,64 @@ data class BarkColors(
     val codePanel: Color, val button: Color, val border: Color, val divider: Color,
     val accentBlue: Color, val accentTeal: Color, val accentOrange: Color,
     val command: Color, val flag: Color, val string: Color, val tabSelectedBg: Color,
-    val greenBg: Color, val green: Color, val orangeBg: Color, val orange: Color
+    val greenBg: Color, val green: Color, val orangeBg: Color, val orange: Color,
+    val greyDarken2: Color, val greyDarken3: Color, val greyLighten5: Color,
+    val switchGreen: Color
 )
 
+// Exact values from Finb/Bark Bark/Assets.xcassets/Colors (v3 spec table).
 private fun light() = BarkColors(
     Color(0xFFF5F5F5), Color(0xFFFFFFFF), Color(0xFF2196F3), Color(0xFF1E88E5),
     Color(0xFF212121), Color(0xFF757575), Color(0xFF9E9E9E), Color(0xFFEEEEEE),
     Color(0xFFF1F3F6), Color(0xFFF7F8FA), Color(0xFFD6DAE1), Color(0xFFD9DDE3),
     Color(0xFFD6EAFF), Color(0xFFDEF2F6), Color(0xFFFFEED6),
-    Color(0xFF8250DF), Color(0xFFCF222E), Color(0xFF0A3069), Color(0xFFE8E8E8),
-    Color(0xFFE1F3E4), Color(0xFF2E9E4F), Color(0xFFFFEED6), Color(0xFFEF7D1A)
+    Color(0xFF8250DF), Color(0xFFCF222E), Color(0xFF0A3069), Color(0xFFE8EAEE),
+    Color(0xFF34C759).copy(alpha = 0.12f), Color(0xFF34C759), Color(0xFFFFEED6), Color(0xFFEF7D1A),
+    Color(0xFF616161), Color(0xFF424242), Color(0xFFFAFAFA),
+    Color(0xFF34C759)
 )
 private fun dark() = BarkColors(
     Color(0xFF000000), Color(0xFF161616), Color(0xFF2196F3), Color(0xFF42A5F5),
     Color(0xFFF5F5F5), Color(0xFFBDBDBD), Color(0xFF616161), Color(0xFF424242),
     Color(0xFF202226), Color(0xFF1C1F24), Color(0xFF35383E), Color(0xFF30333A),
     Color(0xFF0F345C), Color(0xFF1E444B), Color(0xFF5C3C0F),
-    Color(0xFFD2A8FF), Color(0xFFFF7B72), Color(0xFFA5D6FF), Color(0xFF2C2C2C),
-    Color(0xFF17351F), Color(0xFF4CC96F), Color(0xFF5C3C0F), Color(0xFFFFA040)
+    Color(0xFFD2A8FF), Color(0xFFFF7B72), Color(0xFFA5D6FF), Color(0xFF2C2C2E),
+    Color(0xFF30D158).copy(alpha = 0.12f), Color(0xFF30D158), Color(0xFF5C3C0F), Color(0xFFFFA040),
+    Color(0xFFE0E0E0), Color(0xFFEEEEEE), Color(0xFF1C1C1C),
+    Color(0xFF30D158)
 )
 
 val LocalBark = staticCompositionLocalOf<BarkColors> { light() }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BarkTheme(content: @Composable () -> Unit) {
     val darkTheme = isSystemInDarkTheme()
     val c = if (darkTheme) dark() else light()
-    // Fixed fontScale=1: prevents system font enlargement inflating the replica UI (v2 feedback).
+    // Fixed fontScale=1: prevents system font enlargement inflating the replica UI.
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalBark provides c,
-        LocalDensity provides Density(density.density, fontScale = 1f)
+        LocalDensity provides Density(density.density, fontScale = 1f),
+        // No Android stretch overscroll glow (iOS-like scrolling feel).
+        LocalOverscrollConfiguration provides null
     ) {
+        // dynamicColor off, tonal elevation off (surfaceTint transparent):
+        // colors must match the spec table exactly.
         MaterialTheme(
             colorScheme = if (darkTheme) darkColorScheme(
                 primary = c.blue, background = c.background, surface = c.card,
-                onBackground = c.text, onSurface = c.text, surfaceVariant = c.card
+                onBackground = c.text, onSurface = c.text, surfaceVariant = c.card,
+                surfaceTint = Color.Transparent
             ) else lightColorScheme(
                 primary = c.blue, background = c.background, surface = c.card,
-                onBackground = c.text, onSurface = c.text, surfaceVariant = c.card
+                onBackground = c.text, onSurface = c.text, surfaceVariant = c.card,
+                surfaceTint = Color.Transparent
             ),
             typography = Typography(
-                bodyLarge = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal),
-                bodyMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal),
-                bodySmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal)
+                bodyLarge = TextStyle(fontFamily = BarkFontFamily, fontSize = 17.sp, fontWeight = FontWeight.Normal),
+                bodyMedium = TextStyle(fontFamily = BarkFontFamily, fontSize = 15.sp, fontWeight = FontWeight.Normal),
+                bodySmall = TextStyle(fontFamily = BarkFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Normal)
             ),
             content = content
         )

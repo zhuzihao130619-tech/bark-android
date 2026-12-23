@@ -3,6 +3,7 @@ plugins {
     id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'com.google.gms.google-services'
+    id 'io.github.takahirom.roborazzi'
 }
 android {
     namespace 'com.wright.bark'
@@ -11,8 +12,10 @@ android {
         applicationId "com.wright.bark"
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName "1.1.0"
+        versionCode 4
+        versionName "1.2.0"
+        // Injected from CI env; local builds show "local" in Settings > Info.
+        buildConfigField "String", "GITHUB_RUN_ID", "\"${System.getenv('GITHUB_RUN_ID') ?: 'local'}\""
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions {
@@ -20,7 +23,12 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    buildFeatures { compose true }
+    buildFeatures { compose true; buildConfig true }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
 }
 dependencies {
     implementation platform('androidx.compose:compose-bom:2024.12.01')
@@ -33,4 +41,14 @@ dependencies {
     // google-services.json is provided by the owner and placed in app/; do not generate it.
     implementation platform('com.google.firebase:firebase-bom:35.3.0')
     implementation 'com.google.firebase:firebase-messaging'
+
+    // Real-UI screenshot test (Roborazzi + Robolectric native graphics), CI only.
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'androidx.test.ext:junit:1.2.1'
+    testImplementation platform('androidx.compose:compose-bom:2024.12.01')
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'io.github.takahirom.roborazzi:roborazzi:1.32.0'
+    testImplementation 'io.github.takahirom.roborazzi:roborazzi-compose:1.32.0'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

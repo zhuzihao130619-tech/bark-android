@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class MessageItem(
     val id: Long, val title: String, val subtitle: String, val body: String,
@@ -62,5 +63,43 @@ object HistoryStore {
         db(c).update("messages", ContentValues().apply { put("pinned", if (pinned) 1 else 0) }, "id=?", arrayOf(id.toString()))
     }
     @Synchronized fun clear(c: Context) { db(c).delete("messages", null, null) }
+    @Synchronized fun deleteGroup(c: Context, group: String) {
+        if (group.isEmpty()) db(c).delete("messages", "grp='' OR grp IS NULL", null)
+        else db(c).delete("messages", "grp=?", arrayOf(group))
+    }
+    /** JSON export of all history (settings 导入/导出 via SAF). */
+    @Synchronized fun exportJson(c: Context): String {
+        val arr = JSONArray()
+        for (m in list(c).reversed()) {
+            arr.put(JSONObject().apply {
+                put("title", m.title); put("subtitle", m.subtitle); put("body", m.body)
+                put("url", m.url); put("group", m.group); put("icon", m.icon)
+                put("time", m.time); put("pinned", m.pinned)
+            })
+        }
+        return arr.toString(2)
+    }
+    /** Import JSON exported above (append; preserves time/pinned). Returns count. */
+    @Synchronized fun importJson(c: Context, text: String): Int {
+        val arr = JSONArray(text)
+        val d = db(c)
+        var n = 0
+        d.beginTransaction()
+        try {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                d.insert("messages", null, ContentValues().apply {
+                    put("title", o.optString("title")); put("subtitle", o.optString("subtitle"))
+                    put("body", o.optString("body")); put("url", o.optString("url"))
+                    put("grp", o.optString("group")); put("icon", o.optString("icon"))
+                    put("time", o.optLong("time", System.currentTimeMillis()))
+                    put("pinned", if (o.optBoolean("pinned", false)) 1 else 0)
+                })
+                n++
+            }
+            d.setTransactionSuccessful()
+        } finally { d.endTransaction() }
+        return n
+    }
     fun prefs(c: Context) = c.getSharedPreferences("bark", Context.MODE_PRIVATE)
 }

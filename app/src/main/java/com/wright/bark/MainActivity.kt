@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,34 +21,66 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,36 +88,142 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.concurrent.thread
+import org.json.JSONArray
+
+// MIT License — Copyright (c) 2018 Feng (Finb/Bark).
+// Note: the default server shown is api.day.app (same as iOS), but the official
+// api.day.app only speaks APNs; receiving FCM pushes needs a self-hosted
+// FCM-capable server. "发送测试" requests the currently selected server.
 
 class MainActivity : ComponentActivity() {
+    private val openHistory = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ensureChannel(this)
-        setContent { BarkTheme { BarkApp() } }
+        openHistory.value = intent?.getBooleanExtra(EXTRA_OPEN_HISTORY, false) == true
+        setContent { BarkTheme { BarkApp(openHistory) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) openHistory.value = true
+    }
+
+    companion object { const val EXTRA_OPEN_HISTORY = "open_history" }
+}
+
+fun ensureChannel(
+    c: Context,
+    soundUri: Uri? = null,
+    silent: Boolean = false,
+    recreate: Boolean = false
+) {
+    if (Build.VERSION.SDK_INT < 26) return
+    val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (recreate) nm.deleteNotificationChannel("bark_default")
+    if (nm.getNotificationChannel("bark_default") == null) {
+        val ch = NotificationChannel("bark_default", "Bark 推送", NotificationManager.IMPORTANCE_HIGH)
+        ch.enableVibration(true)
+        when {
+            silent -> ch.setSound(null, null)
+            soundUri != null -> ch.setSound(
+                soundUri,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+        }
+        nm.createNotificationChannel(ch)
     }
 }
 
-fun ensureChannel(c: Context) {
-    if (Build.VERSION.SDK_INT >= 26) {
-        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel("bark_default") == null)
-            nm.createNotificationChannel(NotificationChannel("bark_default", "Bark 推送", NotificationManager.IMPORTANCE_HIGH))
+/** iOS-style press feedback: no ripple, alpha dip while pressed. */
+@Composable
+fun Modifier.pressClickable(
+    enabled: Boolean = true,
+    pressedAlpha: Float = 0.78f,
+    onClick: () -> Unit
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val target = when {
+        !enabled -> 0.45f
+        pressed -> pressedAlpha
+        else -> 1f
     }
+    val a by animateFloatAsState(target, label = "pressAlpha")
+    return this
+        .graphicsLayer { alpha = a }
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
 }
+
+fun copyText(ctx: Context, label: String, text: String) {
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+        .setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+}
+
+fun openUrl(ctx: Context, url: String) {
+    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    catch (e: Exception) { Toast.makeText(ctx, "无法打开链接", Toast.LENGTH_SHORT).show() }
+}
+
+/** Display form of the device key in code examples: first 16 + … + last 6. */
+fun truncateKey(token: String): String =
+    if (token.length <= 23) token else token.take(16) + "…" + token.takeLast(6)
+
+/** Settings-page masking: first 2 + **** + last 4. */
+fun maskToken(token: String): String =
+    if (token.length <= 6) token else token.take(2) + "****" + token.takeLast(4)
+
+fun normalizeServer(input: String): String = input.trim()
+    .removePrefix("https://").removePrefix("http://").trimEnd('/')
+
+fun serverBase(server: String): String =
+    if (server.startsWith("http://") || server.startsWith("https://")) server else "https://$server"
 
 @Composable
-fun BarkApp() {
+fun BarkApp(openHistory: State<Boolean>) {
     val c = LocalBark.current
     val ctx = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
-    var token by remember { mutableStateOf(HistoryStore.prefs(ctx).getString("fcm_token", "") ?: "") }
-    var tokenError by remember { mutableStateOf(HistoryStore.prefs(ctx).getString("token_error", "") ?: "") }
+    val prefs = remember { HistoryStore.prefs(ctx) }
+    // Restore last tab; a notification tap forces the history tab.
+    var tab by remember {
+        mutableIntStateOf(if (openHistory.value) 1 else prefs.getInt("last_tab", 0).coerceIn(0, 2))
+    }
+    var scrollSignal by remember { mutableIntStateOf(0) }
+    var token by remember { mutableStateOf(prefs.getString("fcm_token", "") ?: "") }
+    var tokenError by remember { mutableStateOf(prefs.getString("token_error", "") ?: "") }
     var fetching by remember { mutableStateOf(false) }
+    var servers by remember {
+        mutableStateOf(
+            try {
+                val arr = JSONArray(prefs.getString("servers", "[\"api.day.app\"]"))
+                List(arr.length()) { arr.getString(it) }.ifEmpty { listOf("api.day.app") }
+            } catch (e: Exception) { listOf("api.day.app") }
+        )
+    }
+    var currentServer by remember {
+        mutableStateOf(prefs.getString("current_server", "api.day.app") ?: "api.day.app")
+    }
+
+    LaunchedEffect(openHistory.value) { if (openHistory.value) tab = 1 }
+
+    fun selectTab(i: Int) {
+        if (i == tab) scrollSignal++ // re-tap current tab: scroll to top
+        else { tab = i; prefs.edit().putInt("last_tab", i).apply() }
+    }
+    fun updateServers(list: List<String>, current: String) {
+        servers = list; currentServer = current
+        prefs.edit()
+            .putString("servers", JSONArray(list).toString())
+            .putString("current_server", current).apply()
+    }
 
     fun fetchToken() {
         if (fetching) return
@@ -94,19 +233,23 @@ fun BarkApp() {
             if (!done) {
                 done = true; fetching = false
                 tokenError = "获取超时（15 秒无响应），多为 GMS 连不上 FCM 服务器，检查网络/代理后点此重试"
-                HistoryStore.prefs(ctx).edit().putString("token_error", tokenError).apply()
+                prefs.edit().putString("token_error", tokenError).apply()
             }
         }, 15000)
         try {
             FirebaseMessaging.getInstance().token
                 .addOnSuccessListener { t ->
-                    if (!done) { done = true; fetching = false; token = t ?: ""; tokenError = ""
-                        HistoryStore.prefs(ctx).edit().putString("fcm_token", token).remove("token_error").apply() }
+                    if (!done) {
+                        done = true; fetching = false; token = t ?: ""; tokenError = ""
+                        prefs.edit().putString("fcm_token", token).remove("token_error").apply()
+                    }
                 }
                 .addOnFailureListener { e ->
-                    if (!done) { done = true; fetching = false
+                    if (!done) {
+                        done = true; fetching = false
                         tokenError = "获取失败：${e.message ?: e.javaClass.simpleName}，点此重试"
-                        HistoryStore.prefs(ctx).edit().putString("token_error", tokenError).apply() }
+                        prefs.edit().putString("token_error", tokenError).apply()
+                    }
                 }
         } catch (e: Exception) {
             if (!done) { done = true; fetching = false; tokenError = "获取失败：${e.message}，点此重试" }
@@ -116,45 +259,57 @@ fun BarkApp() {
 
     Box(Modifier.fillMaxSize().background(c.background)) {
         when (tab) {
-            0 -> HomePage(token, tokenError, fetching, ::fetchToken)
-            1 -> HistoryPage()
-            else -> SettingsPage(token, tokenError, fetching, ::fetchToken)
+            0 -> HomePage(
+                token = token, tokenError = tokenError, fetching = fetching, retry = ::fetchToken,
+                servers = servers, currentServer = currentServer,
+                onServersChange = ::updateServers, scrollSignal = scrollSignal
+            )
+            1 -> HistoryPage(scrollSignal)
+            else -> SettingsPage(token, tokenError, fetching, ::fetchToken, scrollSignal)
         }
-        FloatingTabBar(tab, { tab = it }, Modifier.align(Alignment.BottomCenter))
+        FloatingTabBar(tab, ::selectTab, Modifier.align(Alignment.BottomCenter))
     }
 }
 
 @Composable
 fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalBark.current
-    val items = listOf("服务器" to R.drawable.ic_tab_service, "历史消息" to null, "设置" to R.drawable.ic_tab_settings)
+    val items = listOf(
+        "服务器" to R.drawable.ic_tab_service,
+        "历史消息" to null,
+        "设置" to R.drawable.ic_tab_settings
+    )
     Row(
-        modifier.padding(horizontal = 36.dp).padding(bottom = 12.dp)
-            .navigationBarsPadding()
-            .shadow(10.dp, RoundedCornerShape(32.dp))
-            .clip(RoundedCornerShape(32.dp))
+        modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(bottom = 10.dp)
+            .height(62.dp)
+            .shadow(8.dp, RoundedCornerShape(31.dp))
+            .clip(RoundedCornerShape(31.dp))
             .background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(32.dp))
-            .padding(6.dp)
-            .height(56.dp),
+            .border(0.5.dp, c.border, RoundedCornerShape(31.dp))
+            .padding(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEachIndexed { i, (label, res) ->
             val selected = tab == i
             Column(
                 Modifier.weight(1f).fillMaxHeight()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(if (selected) c.tabSelectedBg else Color.Transparent)
-                    .clickable { onTab(i) },
+                    .pressClickable(pressedAlpha = 0.64f) { onTab(i) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 val tint = if (selected) c.text else c.greyBase
-                if (res != null) Image(painterResource(res), label, Modifier.size(24.dp),
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
-                else ResIcon(R.drawable.ic_history, label, Modifier.size(24.dp), tint)
-                Text(label, fontSize = 11.sp, color = tint,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+                if (res != null) Image(
+                    painterResource(res), label, Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(tint)
+                ) else ResIcon(R.drawable.ic_history, label, Modifier.size(24.dp), tint)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    label, fontSize = 11.sp, color = tint,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                )
             }
         }
     }
@@ -172,162 +327,282 @@ fun CardBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
 
 @Composable
 fun ResIcon(res: Int, desc: String?, modifier: Modifier = Modifier, tint: Color) {
-    Image(painterResource(res), desc, modifier, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
+    Image(painterResource(res), desc, modifier, colorFilter = ColorFilter.tint(tint))
 }
-fun copyText(ctx: Context, label: String, text: String) {
-    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-        .setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
-}
-fun openUrl(ctx: Context, url: String) {
-    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-    catch (e: Exception) { Toast.makeText(ctx, "无法打开链接", Toast.LENGTH_SHORT).show() }
+
+fun exampleCommand(mode: String, base: String, key: String): String = when (mode) {
+    "POST" -> "curl -X POST '$base/$key' " +
+        "-H 'Content-Type: application/x-www-form-urlencoded' " +
+        "-d 'title=title&body=body&group=example'"
+    "JSON" -> "curl -X POST '$base/push' " +
+        "-H 'Content-Type: application/json' " +
+        "-d '{\"device_key\":\"$key\",\"title\":\"title\",\"body\":\"body\",\"group\":\"example\"}'"
+    else -> "curl -X GET '$base/$key/title/body?group=example&ttl=600'"
 }
 
 @Composable
-fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> Unit) {
+fun highlightedCommand(command: String): androidx.compose.ui.text.AnnotatedString {
+    val c = LocalBark.current
+    val regex = Regex("""(curl)|(-[A-Za-z]+)|('[^']*')""")
+    return buildAnnotatedString {
+        var last = 0
+        for (m in regex.findAll(command)) {
+            if (m.range.first > last) append(command.substring(last, m.range.first))
+            val color = when {
+                m.groupValues[1].isNotEmpty() -> c.command
+                m.groupValues[2].isNotEmpty() -> c.flag
+                else -> c.string
+            }
+            withStyle(SpanStyle(color = color)) { append(m.value) }
+            last = m.range.last + 1
+        }
+        if (last < command.length) append(command.substring(last))
+    }
+}
+
+@Composable
+fun HomePage(
+    token: String,
+    tokenError: String,
+    fetching: Boolean,
+    retry: () -> Unit,
+    servers: List<String> = listOf("api.day.app"),
+    currentServer: String = "api.day.app",
+    onServersChange: (List<String>, String) -> Unit = { _, _ -> },
+    scrollSignal: Int = 0,
+    previewGranted: Boolean? = null
+) {
     val c = LocalBark.current
     val ctx = LocalContext.current
-    var granted by remember { mutableStateOf(
-        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val haptics = LocalHapticFeedback.current
+    var granted by remember {
+        mutableStateOf(
+            previewGranted ?: (Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED)
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted = it }
     var mode by remember { mutableStateOf("GET") }
     var testResult by remember { mutableStateOf("") }
-    val key = token.ifEmpty { "<设备Key>" }
-    val url = "https://api.day.app/$key/title/body?group=example&ttl=600"
-    val command = when (mode) {
-        "POST" -> "curl -X POST https://api.day.app/$key -H \"Content-Type: application/json\" -d '{\"title\":\"title\",\"body\":\"body\",\"group\":\"example\"}'"
-        "JSON" -> "{\"device_key\":\"$key\",\"title\":\"title\",\"body\":\"body\",\"group\":\"example\"}"
-        else -> "curl -X GET $url"
+    var subPage by remember { mutableStateOf<String?>(null) }
+    var showAddServer by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(scrollSignal) { if (scrollSignal > 0) scrollState.animateScrollTo(0) }
+
+    if (subPage != null) {
+        when (subPage) {
+            "servers" -> ServersPage(servers, currentServer, onServersChange) { subPage = null }
+            "encryption" -> EncryptionPage { subPage = null }
+            else -> RingtonePage { subPage = null }
+        }
+        return
+    }
+
+    val base = serverBase(currentServer)
+    val displayKey = if (token.isEmpty()) "<设备Key>" else truncateKey(token)
+    val fullUrl = "$base/$token/title/body?group=example&ttl=600"
+
+    if (showAddServer) {
+        AddServerDialog(
+            onDismiss = { showAddServer = false },
+            onAdd = { raw ->
+                val s = normalizeServer(raw)
+                if (s.isNotEmpty()) {
+                    onServersChange(if (s in servers) servers else servers + s, s)
+                }
+                showAddServer = false
+            }
+        )
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().verticalScroll(scrollState)
             .statusBarsPadding().padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 110.dp),
+            .padding(top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("api.day.app", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f))
-            Box(Modifier.size(40.dp).clip(CircleShape).background(c.card)
-                .border(0.5.dp, c.border, CircleShape)
-                .clickable { Toast.makeText(ctx, "添加服务器", Toast.LENGTH_SHORT).show() },
-                contentAlignment = Alignment.Center) {
-                ResIcon(R.drawable.ic_add, "添加", Modifier.size(22.dp), c.text)
-            }
+            Text(
+                currentServer.substringBefore('/'), fontSize = 34.sp,
+                fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f)
+            )
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(c.card)
+                    .border(0.5.dp, c.border, CircleShape)
+                    .pressClickable { showAddServer = true },
+                contentAlignment = Alignment.Center
+            ) { ResIcon(R.drawable.ic_add, "添加服务器", Modifier.size(22.dp), c.text) }
         }
 
         // Permission card
         CardBox {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(if (granted) c.greenBg else c.orangeBg),
-                    contentAlignment = Alignment.Center) {
-                    ResIcon(R.drawable.ic_bell, null, Modifier.size(20.dp), if (granted) c.green else c.orange)
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .background(if (granted) c.greenBg else c.orangeBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ResIcon(
+                        R.drawable.ic_bell, null, Modifier.size(20.dp),
+                        if (granted) c.green else c.orange
+                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (granted) "通知权限已开启" else "通知权限未开启",
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-                    Text(if (granted) "现在可以正常接收消息推送" else "开启后才能正常接收消息推送",
-                        fontSize = 13.sp, color = c.secondary)
+                    Text(
+                        if (granted) "通知权限已开启" else "通知权限未开启",
+                        fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text
+                    )
+                    Text(
+                        if (granted) "现在可以正常接收消息推送" else "开启后才能正常接收消息推送",
+                        fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary
+                    )
                 }
                 if (!granted) {
-                    Box(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(c.orangeBg)
-                        .clickable {
-                            if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            else ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-                        }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        Text("去设置", fontSize = 15.sp, color = c.orange)
-                    }
+                    Box(
+                        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(c.orangeBg)
+                            .pressClickable {
+                                if (Build.VERSION.SDK_INT >= 33)
+                                    launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                else ctx.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                )
+                            }.padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text("去设置", fontSize = 15.sp, color = c.orange) }
                 }
             }
         }
 
-        // Example card
+        // Example card — code panel shows the truncated key only; copy/test use the full token.
         CardBox {
-            Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
             Spacer(Modifier.height(14.dp))
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
-                .clickable(enabled = tokenError.isNotEmpty()) { retry() }
-                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
+                    .pressClickable(enabled = tokenError.isNotEmpty()) { retry() }
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("bash", fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace, color = c.secondary, modifier = Modifier.weight(1f))
+                    Text(
+                        "bash", fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                        fontFamily = FontFamily.Monospace, color = c.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
                     listOf("GET", "POST", "JSON").forEach { m ->
-                        Text(m, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                            fontWeight = if (mode == m) FontWeight.Bold else FontWeight.SemiBold,
+                        Text(
+                            m, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                            fontWeight = if (mode == m) FontWeight.Medium else FontWeight.Normal,
                             color = if (mode == m) c.text else c.greyBase,
-                            modifier = Modifier.clickable { mode = m }.padding(start = 14.dp))
+                            modifier = Modifier
+                                .pressClickable(pressedAlpha = 0.64f) {
+                                    if (mode != m) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        mode = m
+                                    }
+                                }
+                                .padding(start = 14.dp)
+                        )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
                 if (tokenError.isNotEmpty()) {
-                    Text(tokenError, fontSize = 13.sp, color = Color(0xFFCF222E), fontWeight = FontWeight.Medium)
+                    Text(tokenError, fontSize = 13.sp, color = Color(0xFFCF222E), fontWeight = FontWeight.Normal)
                 } else if (token.isEmpty()) {
-                    Text(if (fetching) "正在获取 FCM Token…" else "尚未获取 FCM Token，点此重试",
+                    Text(
+                        if (fetching) "正在获取 FCM Token…" else "尚未获取 FCM Token，点此重试",
                         fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.secondary,
-                        modifier = Modifier.clickable { retry() })
+                        modifier = Modifier.pressClickable { retry() }
+                    )
                 } else {
-                    Text(buildAnnotatedString {
-                        val parts = command.split(" ")
-                        parts.forEachIndexed { i, p ->
-                            if (i > 0) append(" ")
-                            when {
-                                p == "curl" -> withStyle(SpanStyle(color = c.command)) { append(p) }
-                                p.startsWith("-") -> withStyle(SpanStyle(color = c.flag)) { append(p) }
-                                p.startsWith("http") -> withStyle(SpanStyle(color = c.string)) { append(p) }
-                                else -> append(p)
-                            }
-                        }
-                    }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp)
+                    AnimatedContent(
+                        targetState = mode,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "exampleMode"
+                    ) { m ->
+                        Text(
+                            highlightedCommand(exampleCommand(m, base, displayKey)),
+                            fontSize = 12.sp, fontWeight = FontWeight.Normal,
+                            fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Split copy button
                 var menu by remember { mutableStateOf(false) }
-                Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp)).background(c.button)
-                    .border(0.5.dp, c.border, RoundedCornerShape(18.dp)),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("复制", fontSize = 15.sp, color = c.text,
-                        modifier = Modifier.weight(1f).clickable { copyText(ctx, "command", command) }
-                            .padding(start = 14.dp))
+                Row(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
+                        .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "复制", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text,
+                        modifier = Modifier.weight(1f)
+                            .pressClickable(enabled = token.isNotEmpty(), pressedAlpha = 0.50f) {
+                                copyText(ctx, "command", exampleCommand(mode, base, token))
+                            }
+                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp)
+                    )
                     Box(Modifier.width(1.dp).height(24.dp).background(c.divider))
-                    Box(Modifier.width(42.dp).fillMaxHeight().clickable { menu = true },
-                        contentAlignment = Alignment.Center) {
-                        Image(painterResource(R.drawable.ic_chevron_down), "更多", Modifier.size(18.dp),
-                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(c.text))
+                    Box(
+                        Modifier.width(42.dp).fillMaxHeight()
+                            .pressClickable(enabled = token.isNotEmpty()) { menu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painterResource(R.drawable.ic_chevron_down), "更多复制选项",
+                            Modifier.size(18.dp), colorFilter = ColorFilter.tint(c.text)
+                        )
                         DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("复制完整命令") },
-                                onClick = { menu = false; copyText(ctx, "command", command) })
-                            DropdownMenuItem(text = { Text("仅复制 URL") },
-                                onClick = { menu = false; copyText(ctx, "url", url) })
-                            DropdownMenuItem(text = { Text("仅复制设备 Key") },
+                            DropdownMenuItem(
+                                text = { Text("复制完整命令") },
+                                onClick = {
+                                    menu = false
+                                    copyText(ctx, "command", exampleCommand(mode, base, token))
+                                })
+                            DropdownMenuItem(
+                                text = { Text("仅复制 URL") },
+                                onClick = { menu = false; copyText(ctx, "url", fullUrl) })
+                            DropdownMenuItem(
+                                text = { Text("仅复制设备 Key") },
                                 onClick = { menu = false; copyText(ctx, "key", token) })
                         }
                     }
                 }
-                Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp)).background(c.button)
-                    .border(0.5.dp, c.border, RoundedCornerShape(18.dp))
-                    .clickable {
-                        if (token.isEmpty()) { testResult = "发送失败：尚未获取设备 Key，先解决上方 Token 获取问题"; return@clickable }
-                        testResult = "正在发送…"
-                        thread {
-                            val r = try {
-                                val conn = URL("https://api.day.app/$token/Bark测试/这是一条测试推送?group=example")
-                                    .openConnection() as HttpURLConnection
-                                conn.connectTimeout = 10000; conn.readTimeout = 10000
-                                val code = conn.responseCode
-                                val bodyText = try { conn.inputStream.bufferedReader().readText() }
-                                    catch (e: Exception) { conn.errorStream?.bufferedReader()?.readText() ?: "" }
-                                "服务器响应 $code：${bodyText.take(120)}（注：api.day.app 仅支持 APNs，FCM 需自建服务端）"
-                            } catch (e: Exception) { "发送失败：${e.message}" }
-                            Handler(Looper.getMainLooper()).post { testResult = r }
-                        }
-                    }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("发送测试", fontSize = 15.sp, color = c.text, modifier = Modifier.weight(1f))
+                Row(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
+                        .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
+                        .pressClickable(enabled = token.isNotEmpty()) {
+                            testResult = "正在发送…"
+                            thread {
+                                val r = try {
+                                    val conn = URL("$base/$token/Bark测试/这是一条测试推送?group=example")
+                                        .openConnection() as HttpURLConnection
+                                    conn.connectTimeout = 10000; conn.readTimeout = 10000
+                                    val code = conn.responseCode
+                                    val bodyText = try {
+                                        conn.inputStream.bufferedReader().readText()
+                                    } catch (e: Exception) {
+                                        conn.errorStream?.bufferedReader()?.readText() ?: ""
+                                    }
+                                    val note = if (currentServer == "api.day.app")
+                                        "（注：api.day.app 仅支持 APNs，FCM 需自建服务端）" else ""
+                                    "服务器响应 $code：${bodyText.take(120)}$note"
+                                } catch (e: Exception) { "发送失败：${e.message}" }
+                                Handler(Looper.getMainLooper()).post { testResult = r }
+                            }
+                        }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "发送测试", fontSize = 15.sp, fontWeight = FontWeight.Normal,
+                        color = c.text, modifier = Modifier.weight(1f)
+                    )
                     ResIcon(R.drawable.ic_send, null, Modifier.size(18.dp), c.text)
                 }
             }
@@ -344,19 +619,26 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
                 Triple("加密设置", R.drawable.ic_key, c.accentTeal to Color(0xFF0097A7)),
                 Triple("自定义铃声", R.drawable.ic_speaker, c.accentOrange to Color(0xFFEF7D1A))
             )
+            val targets = listOf("servers", "encryption", "ringtone")
             rows.forEachIndexed { i, (label, icon, colors) ->
-                Row(Modifier.fillMaxWidth().height(44.dp)
-                    .clickable { Toast.makeText(ctx, label, Toast.LENGTH_SHORT).show() },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
-                        contentAlignment = Alignment.Center) {
-                        ResIcon(icon, label, Modifier.size(18.dp), colors.second)
-                    }
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp)
+                        .pressClickable(pressedAlpha = 0.64f) { subPage = targets[i] },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
+                        contentAlignment = Alignment.Center
+                    ) { ResIcon(icon, label, Modifier.size(18.dp), colors.second) }
                     Spacer(Modifier.width(12.dp))
-                    Text(label, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
+                    Text(
+                        label, fontSize = 17.sp, fontWeight = FontWeight.Normal,
+                        color = c.text, modifier = Modifier.weight(1f)
+                    )
                     ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
                 }
                 if (i < rows.lastIndex) {
+                    Spacer(Modifier.height(4.dp))
                     Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.5.dp).background(c.divider))
                     Spacer(Modifier.height(4.dp))
                 }
@@ -365,9 +647,9 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
 
         // Documents card
         CardBox {
-            Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
             Spacer(Modifier.height(6.dp))
-            Text("查看推送参数和常见问题", fontSize = 15.sp, color = c.secondary)
+            Text("查看推送参数和常见问题", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DocButton("推送参数", R.drawable.ic_book, Modifier.weight(1f)) {
@@ -384,174 +666,66 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
 @Composable
 fun DocButton(label: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalBark.current
-    Row(modifier.height(44.dp).clip(RoundedCornerShape(18.dp)).background(c.button)
-        .border(0.5.dp, c.border, RoundedCornerShape(18.dp)).clickable { onClick() }
-        .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 15.sp, color = c.text, modifier = Modifier.weight(1f))
+    Row(
+        modifier.height(44.dp).clip(RoundedCornerShape(18.dp)).background(c.button)
+            .border(0.5.dp, c.border, RoundedCornerShape(18.dp))
+            .pressClickable { onClick() }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text, modifier = Modifier.weight(1f))
         ResIcon(icon, label, Modifier.size(18.dp), c.text)
     }
 }
 
-fun relativeTime(t: Long): String {
-    val diff = System.currentTimeMillis() - t
-    return when {
-        diff < 60_000 -> "刚刚"
-        diff < 3_600_000 -> "${diff / 60_000} 分钟前"
-        diff < 86_400_000 -> "${diff / 3_600_000} 小时前"
-        diff < 7 * 86_400_000 -> "${diff / 86_400_000} 天前"
-        else -> SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(t))
-    }
+@Composable
+fun AddServerDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+    val c = LocalBark.current
+    var input by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.card,
+        title = { Text("添加服务器", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text) },
+        text = {
+            Column {
+                Text(
+                    "输入自建 Bark 服务器域名，如 bark.example.com。官方 api.day.app 仅支持 APNs，FCM 需自建服务端。",
+                    fontSize = 13.sp, color = c.secondary
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    input, { input = it }, singleLine = true,
+                    placeholder = { Text("bark.example.com", color = c.greyBase) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = c.background, unfocusedContainerColor = c.background,
+                        focusedBorderColor = c.border, unfocusedBorderColor = c.border,
+                        focusedTextColor = c.text, unfocusedTextColor = c.text
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(input) }) { Text("添加", color = c.blueDarken1) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
+        }
+    )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Real-UI preview rendered by the Roborazzi screenshot test in CI:
+ * fake (truncated-on-display) token + notification permission granted, 412dp wide.
+ */
 @Composable
-fun HistoryPage() {
+fun BarkHomePreview() {
     val c = LocalBark.current
-    val ctx = LocalContext.current
-    var items by remember { mutableStateOf(HistoryStore.list(ctx)) }
-    var query by remember { mutableStateOf("") }
-    val shown = items.filter { query.isEmpty() || (it.title + it.subtitle + it.body).contains(query, true) }
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 16.dp)) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("历史消息", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f))
-            if (items.isNotEmpty()) IconButton(onClick = { HistoryStore.clear(ctx); items = emptyList() }) {
-                Image(painterResource(R.drawable.ic_delete), "清空", Modifier.size(22.dp),
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(c.text))
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("搜索", color = c.greyBase) },
-            leadingIcon = { ResIcon(R.drawable.ic_search, null, Modifier.size(20.dp), c.greyBase) },
-            singleLine = true, shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = c.card, unfocusedContainerColor = c.card,
-                focusedBorderColor = c.border, unfocusedBorderColor = c.border,
-                focusedTextColor = c.text, unfocusedTextColor = c.text))
-        Spacer(Modifier.height(12.dp))
-        if (shown.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(bottom = 110.dp), contentAlignment = Alignment.Center) {
-                Text(if (items.isEmpty()) "暂无历史消息" else "没有匹配的消息", fontSize = 15.sp, color = c.secondary)
-            }
-        } else {
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(shown, key = { it.id }) { item ->
-                    var menu by remember { mutableStateOf(false) }
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card)
-                        .border(0.5.dp, c.border, RoundedCornerShape(10.dp))
-                        .combinedClickable(
-                            onClick = { if (item.url.isNotBlank()) openUrl(ctx, item.url) },
-                            onLongClick = { menu = true })
-                        .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 12.dp)) {
-                        if (item.title.isNotBlank()) {
-                            Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        if (item.subtitle.isNotBlank()) {
-                            Text(item.subtitle, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        if (item.body.isNotBlank()) Text(item.body, fontSize = 14.sp, color = c.text)
-                        if (item.url.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(item.url, fontSize = 14.sp, color = c.blueDarken1,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text((if (item.pinned) "置顶 · " else "") + relativeTime(item.time),
-                            fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.greyBase)
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text(if (item.pinned) "取消置顶" else "置顶") },
-                                onClick = { menu = false; HistoryStore.setPinned(ctx, item.id, !item.pinned); items = HistoryStore.list(ctx) })
-                            DropdownMenuItem(text = { Text("删除") },
-                                onClick = { menu = false; HistoryStore.delete(ctx, item.id); items = HistoryStore.list(ctx) })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsPage(token: String, tokenError: String, fetching: Boolean, retry: () -> Unit) {
-    val c = LocalBark.current
-    val ctx = LocalContext.current
-    val count = remember { HistoryStore.list(ctx).size }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
-        .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 110.dp)) {
-        Text("设置", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = c.text)
-        Spacer(Modifier.height(16.dp))
-
-        SectionHeader("历史消息")
-        SettingsGroup {
-            SettingRow("历史消息", "$count 条")
-        }
-        SectionHeader("信息")
-        SettingsGroup {
-            SettingRow("Device Token",
-                if (token.isEmpty()) "未获取" else token.take(8) + "…" + token.takeLast(4)) {
-                if (token.isNotEmpty()) copyText(ctx, "token", token) else retry()
-            }
-            GroupDivider()
-            if (tokenError.isNotEmpty()) {
-                Text(tokenError, fontSize = 13.sp, color = Color(0xFFCF222E),
-                    modifier = Modifier.clickable { retry() }.padding(horizontal = 13.dp, vertical = 10.dp))
-                GroupDivider()
-            } else if (fetching && token.isEmpty()) {
-                Text("正在获取 FCM Token…", fontSize = 13.sp, color = c.secondary,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp))
-                GroupDivider()
-            }
-            SettingRow("重试获取 Token", "") { retry() }
-        }
-        SectionHeader("说明")
-        SettingsGroup {
-            Text("官方 api.day.app 仅支持 APNs，实际收 FCM 推送需配合支持 FCM 的自建服务端。",
-                fontSize = 13.sp, color = c.secondary,
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp))
-        }
-        SectionHeader("其他")
-        SettingsGroup {
-            SettingRow("推送参数", "") { openUrl(ctx, "https://bark.day.app/#/tutorial") }
-            GroupDivider()
-            SettingRow("源代码", "") { openUrl(ctx, "https://github.com/zhuzihao130619-tech/bark-android") }
-            GroupDivider()
-            SettingRow("Bark 原仓库", "") { openUrl(ctx, "https://github.com/Finb/Bark") }
-        }
-        Spacer(Modifier.height(24.dp))
-        Text("Bark Android 1.1.0\nUI 复刻自 Finb/Bark（MIT）",
-            fontSize = 12.sp, color = c.secondary, lineHeight = 18.sp,
-            modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    }
-}
-
-@Composable
-fun SectionHeader(text: String) {
-    val c = LocalBark.current
-    Text(text, fontSize = 12.sp, color = c.secondary,
-        modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 12.dp, bottom = 12.dp))
-}
-@Composable
-fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    val c = LocalBark.current
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card)
-        .border(0.5.dp, c.border, RoundedCornerShape(10.dp)), content = content)
-}
-@Composable
-fun GroupDivider() {
-    val c = LocalBark.current
-    Box(Modifier.padding(start = 13.dp).fillMaxWidth().height(0.5.dp).background(c.dividerLight))
-}
-@Composable
-fun SettingRow(label: String, value: String, onClick: (() -> Unit)? = null) {
-    val c = LocalBark.current
-    Row(Modifier.fillMaxWidth().height(44.dp)
-        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-        .padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
-        if (value.isNotEmpty()) Text(value, fontSize = 15.sp, color = c.secondary)
-        if (onClick != null) ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
+    Box(Modifier.size(412.dp, 915.dp).background(c.background)) {
+        HomePage(
+            token = "wJGSgHmVVAEXGWYfNMtaXTfakeToken1234567890abcdWXYZ",
+            tokenError = "", fetching = false, retry = {},
+            previewGranted = true
+        )
+        FloatingTabBar(0, {}, Modifier.align(Alignment.BottomCenter))
     }
 }
