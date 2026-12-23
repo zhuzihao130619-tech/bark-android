@@ -37,7 +37,7 @@ public class BarkMessagingService extends FirebaseMessagingService {
         PendingIntent pi = PendingIntent.getActivity(c, (int) System.currentTimeMillis(), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CHANNEL)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_bell)
                 .setContentTitle(title == null || title.isEmpty() ? "Bark" : title)
                 .setContentText(body == null ? "" : body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body == null ? "" : body))
