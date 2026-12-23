@@ -146,12 +146,13 @@ fun ensureChannel(
 fun Modifier.pressClickable(
     enabled: Boolean = true,
     pressedAlpha: Float = 0.78f,
+    disabledAlpha: Float = 0.45f,
     onClick: () -> Unit
 ): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val target = when {
-        !enabled -> 0.45f
+        !enabled -> disabledAlpha
         pressed -> pressedAlpha
         else -> 1f
     }
@@ -510,7 +511,7 @@ fun HomePage(
             Spacer(Modifier.height(14.dp))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
-                    .pressClickable(enabled = tokenError.isNotEmpty()) { retry() }
+                    .pressClickable(enabled = tokenError.isNotEmpty(), disabledAlpha = 1f) { retry() }
                     .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
