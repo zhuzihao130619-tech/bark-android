@@ -28,7 +28,7 @@ dependencies {
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-graphics'
     implementation 'androidx.compose.material3:material3'
-    implementation 'androidx.compose.material:material-icons-extended'
+    // icons: hand-written vector drawables in res/drawable (prompt alternative), keeps APK small
     implementation 'androidx.core:core-ktx:1.13.1'
     // google-services.json is provided by the owner and placed in app/; do not generate it.
     implementation platform('com.google.firebase:firebase-bom:35.3.0')

@@ -34,20 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.ManageAccounts
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -167,7 +152,7 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
                 val tint = if (selected) c.text else c.greyBase
                 if (res != null) Image(painterResource(res), label, Modifier.size(24.dp),
                     colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
-                else Icon(Icons.Filled.History, label, Modifier.size(24.dp), tint = tint)
+                else ResIcon(R.drawable.ic_history, label, Modifier.size(24.dp), tint)
                 Text(label, fontSize = 11.sp, color = tint,
                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
             }
@@ -185,6 +170,10 @@ fun CardBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
     )
 }
 
+@Composable
+fun ResIcon(res: Int, desc: String?, modifier: Modifier = Modifier, tint: Color) {
+    Image(painterResource(res), desc, modifier, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
+}
 fun copyText(ctx: Context, label: String, text: String) {
     (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .setPrimaryClip(ClipData.newPlainText(label, text))
@@ -224,7 +213,7 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
                 .border(0.5.dp, c.border, CircleShape)
                 .clickable { Toast.makeText(ctx, "添加服务器", Toast.LENGTH_SHORT).show() },
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Add, "添加", Modifier.size(22.dp), tint = c.text)
+                ResIcon(R.drawable.ic_add, "添加", Modifier.size(22.dp), c.text)
             }
         }
 
@@ -233,8 +222,7 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(if (granted) c.greenBg else c.orangeBg),
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.NotificationsActive, null, Modifier.size(20.dp),
-                        tint = if (granted) c.green else c.orange)
+                    ResIcon(R.drawable.ic_bell, null, Modifier.size(20.dp), if (granted) c.green else c.orange)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -340,7 +328,7 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
                     }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("发送测试", fontSize = 15.sp, color = c.text, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp), tint = c.text)
+                    ResIcon(R.drawable.ic_send, null, Modifier.size(18.dp), c.text)
                 }
             }
             if (testResult.isNotEmpty()) {
@@ -352,9 +340,9 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
         // Settings entry card
         CardBox {
             val rows = listOf(
-                Triple("服务器列表", Icons.Filled.Dns, c.accentBlue to Color(0xFF2196F3)),
-                Triple("加密设置", Icons.Filled.Key, c.accentTeal to Color(0xFF0097A7)),
-                Triple("自定义铃声", Icons.Filled.VolumeUp, c.accentOrange to Color(0xFFEF7D1A))
+                Triple("服务器列表", R.drawable.ic_dns, c.accentBlue to Color(0xFF2196F3)),
+                Triple("加密设置", R.drawable.ic_key, c.accentTeal to Color(0xFF0097A7)),
+                Triple("自定义铃声", R.drawable.ic_speaker, c.accentOrange to Color(0xFFEF7D1A))
             )
             rows.forEachIndexed { i, (label, icon, colors) ->
                 Row(Modifier.fillMaxWidth().height(44.dp)
@@ -362,11 +350,11 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
                         contentAlignment = Alignment.Center) {
-                        Icon(icon, label, Modifier.size(18.dp), tint = colors.second)
+                        ResIcon(icon, label, Modifier.size(18.dp), colors.second)
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(label, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
-                    Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = c.greyBase)
+                    ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
                 }
                 if (i < rows.lastIndex) {
                     Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.5.dp).background(c.divider))
@@ -382,10 +370,10 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
             Text("查看推送参数和常见问题", fontSize = 15.sp, color = c.secondary)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DocButton("推送参数", Icons.Filled.MenuBook, Modifier.weight(1f)) {
+                DocButton("推送参数", R.drawable.ic_book, Modifier.weight(1f)) {
                     openUrl(ctx, "https://bark.day.app/#/tutorial")
                 }
-                DocButton("常见问题", Icons.Outlined.HelpOutline, Modifier.weight(1f)) {
+                DocButton("常见问题", R.drawable.ic_help, Modifier.weight(1f)) {
                     openUrl(ctx, "https://github.com/Finb/Bark")
                 }
             }
@@ -394,13 +382,13 @@ fun HomePage(token: String, tokenError: String, fetching: Boolean, retry: () -> 
 }
 
 @Composable
-fun DocButton(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun DocButton(label: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalBark.current
     Row(modifier.height(44.dp).clip(RoundedCornerShape(18.dp)).background(c.button)
         .border(0.5.dp, c.border, RoundedCornerShape(18.dp)).clickable { onClick() }
         .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 15.sp, color = c.text, modifier = Modifier.weight(1f))
-        Icon(icon, label, Modifier.size(18.dp), tint = c.text)
+        ResIcon(icon, label, Modifier.size(18.dp), c.text)
     }
 }
 
@@ -434,7 +422,7 @@ fun HistoryPage() {
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             placeholder = { Text("搜索", color = c.greyBase) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = c.greyBase) },
+            leadingIcon = { ResIcon(R.drawable.ic_search, null, Modifier.size(20.dp), c.greyBase) },
             singleLine = true, shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = c.card, unfocusedContainerColor = c.card,
@@ -564,6 +552,6 @@ fun SettingRow(label: String, value: String, onClick: (() -> Unit)? = null) {
         .padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
         if (value.isNotEmpty()) Text(value, fontSize = 15.sp, color = c.secondary)
-        if (onClick != null) Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = c.greyBase)
+        if (onClick != null) ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
     }
 }
