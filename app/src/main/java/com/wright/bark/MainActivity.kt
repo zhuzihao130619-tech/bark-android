@@ -525,7 +525,10 @@ fun HomePage(
                             fontWeight = if (mode == m) FontWeight.Bold else FontWeight.Normal,
                             color = if (mode == m) c.text else c.greyBase,
                             modifier = Modifier
-                                .pressClickable(pressedAlpha = 0.64f) {
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
                                     if (mode != m) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         mode = m
