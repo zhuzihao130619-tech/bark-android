@@ -226,7 +226,6 @@ fun HistoryPage(
                 }
             }
         }
-        }
         Spacer(Modifier.height(12.dp))
         if (filtered.isEmpty()) {
             Column(
