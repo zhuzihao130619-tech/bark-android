@@ -173,9 +173,20 @@ fun openUrl(ctx: Context, url: String) {
     catch (e: Exception) { Toast.makeText(ctx, "无法打开链接", Toast.LENGTH_SHORT).show() }
 }
 
-/** Display form of the device key in code examples: first 16 + … + last 6. */
-fun truncateKey(token: String): String =
-    if (token.length <= 23) token else token.take(16) + "…" + token.takeLast(6)
+/** Display form of the device key in code examples: first 12 + … + last 4.
+ *  Never render the full FCM token in the UI. */
+fun truncateKey(token: String): String {
+    val t = token.trim()
+    return if (t.length <= 17) t else t.take(12) + "…" + t.takeLast(4)
+}
+
+/** Strip any occurrence of the full token from server/error text before display. */
+fun redactToken(text: String, token: String): String {
+    val t = token.trim()
+    if (t.isEmpty()) return text
+    return text.replace(t, truncateKey(t))
+        .replace(java.net.URLEncoder.encode(t, "UTF-8"), truncateKey(t))
+}
 
 /** Settings-page masking: first 2 + **** + last 4. */
 fun maskToken(token: String): String =
@@ -281,20 +292,21 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
     )
     Row(
         modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 16.dp).padding(bottom = 10.dp)
-            .height(62.dp)
-            .shadow(8.dp, RoundedCornerShape(31.dp))
-            .clip(RoundedCornerShape(31.dp))
+            .padding(horizontal = 20.dp).padding(bottom = 8.dp)
+            .height(58.dp)
+            .shadow(8.dp, RoundedCornerShape(29.dp))
+            .clip(RoundedCornerShape(29.dp))
             .background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(31.dp))
-            .padding(5.dp),
+            .border(0.5.dp, c.border, RoundedCornerShape(29.dp))
+            .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEachIndexed { i, (label, res) ->
             val selected = tab == i
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.weight(1f).fillMaxHeight()
-                    .clip(RoundedCornerShape(26.dp))
+                Modifier.width(88.dp).fillMaxHeight()
+                    .clip(RoundedCornerShape(25.dp))
                     .background(if (selected) c.tabSelectedBg else Color.Transparent)
                     .pressClickable(pressedAlpha = 0.64f) { onTab(i) },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -302,14 +314,15 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
             ) {
                 val tint = if (selected) c.text else c.greyBase
                 if (res != null) Image(
-                    painterResource(res), label, Modifier.size(24.dp),
+                    painterResource(res), label, Modifier.size(23.dp),
                     colorFilter = ColorFilter.tint(tint)
-                ) else ResIcon(R.drawable.ic_history, label, Modifier.size(24.dp), tint)
+                ) else ResIcon(R.drawable.ic_history, label, Modifier.size(23.dp), tint)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     label, fontSize = 11.sp, color = tint,
                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
                 )
+            }
             }
         }
     }
@@ -542,7 +555,8 @@ fun HomePage(
                         Text(
                             highlightedCommand(displayCommand(m, base, displayKey)),
                             fontSize = 12.sp, fontWeight = FontWeight.Normal,
-                            fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp
+                            fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp,
+                            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -607,8 +621,8 @@ fun HomePage(
                                     }
                                     val note = if (currentServer == "api.day.app")
                                         "（注：api.day.app 仅支持 APNs，FCM 需自建服务端）" else ""
-                                    "服务器响应 $code：${bodyText.take(120)}$note"
-                                } catch (e: Exception) { "发送失败：${e.message}" }
+                                    "服务器响应 $code：${redactToken(bodyText, token).take(120)}$note"
+                                } catch (e: Exception) { "发送失败：${redactToken(e.message ?: "", token)}" }
                                 Handler(Looper.getMainLooper()).post { testResult = r }
                             }
                         }.padding(horizontal = 14.dp),
@@ -747,7 +761,7 @@ fun BarkHomePreview() {
     val c = LocalBark.current
     Box(Modifier.size(412.dp, 893.dp).background(c.background)) {
         HomePage(
-            token = "wJGSgHmVVAEXGWYfNMtaXTfakeToken1234567890abcdWXYZ",
+            token = "dXk9FakeTokenPart1:APA91bFakeTokenPart2_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_fakeTokenPart3xyz",
             tokenError = "", fetching = false, retry = {},
             previewGranted = true
         )

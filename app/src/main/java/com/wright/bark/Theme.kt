@@ -70,11 +70,11 @@ fun BarkTheme(
     content: @Composable () -> Unit
 ) {
     val c = if (darkTheme) dark() else light()
-    // Fixed fontScale=1: prevents system font enlargement inflating the replica UI.
+    // Fixed fontScale=0.92: ignores system font enlargement and keeps the replica UI compact.
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalBark provides c,
-        LocalDensity provides Density(density.density, fontScale = 1f),
+        LocalDensity provides Density(density.density, fontScale = 0.92f),
         // No Android stretch overscroll glow (iOS-like scrolling feel).
         LocalOverscrollConfiguration provides null
     ) {

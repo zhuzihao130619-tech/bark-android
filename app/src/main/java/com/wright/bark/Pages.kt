@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -66,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -180,21 +182,38 @@ fun HistoryPage(
                 }
             }
         }
-        if (previewItems == null) {
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            query, { query = it },
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("搜索", color = c.greyBase) },
-            leadingIcon = { ResIcon(R.drawable.ic_search, null, Modifier.size(20.dp), c.greyBase) },
-            singleLine = true, shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = c.card, unfocusedContainerColor = c.card,
-                focusedBorderColor = c.border, unfocusedBorderColor = c.border,
-                focusedTextColor = c.text, unfocusedTextColor = c.text
-            )
-        )
-        if (allGroupNames.size > 1) {
+        // iOS-style search field: grey fill, hairline border, magnifier + placeholder.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(38.dp)
+                .clip(RoundedCornerShape(10.dp)).background(c.codePanel)
+                .border(0.5.dp, c.border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ResIcon(R.drawable.ic_search, null, Modifier.size(17.dp), c.greyBase)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty())
+                    Text("搜索", fontSize = 15.sp, color = c.greyBase)
+                BasicTextField(
+                    query, { query = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 15.sp, color = c.text
+                    ),
+                    cursorBrush = SolidColor(c.blueDarken1),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape).background(c.greyBase)
+                        .pressClickable { query = "" },
+                    contentAlignment = Alignment.Center
+                ) { ResIcon(R.drawable.ic_close, "清除搜索", Modifier.size(12.dp), Color.White) }
+            }
+        }
+        if (previewItems == null && allGroupNames.size > 1) {
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -210,10 +229,25 @@ fun HistoryPage(
         }
         Spacer(Modifier.height(12.dp))
         if (filtered.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxSize().padding(bottom = 96.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    Modifier.size(72.dp).clip(CircleShape).background(c.codePanel)
+                        .border(0.5.dp, c.border, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) { ResIcon(R.drawable.ic_history, null, Modifier.size(32.dp), c.greyBase) }
+                Spacer(Modifier.height(16.dp))
                 Text(
                     if (items.isEmpty()) "暂无历史消息" else "没有匹配的消息",
-                    fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary
+                    fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (items.isEmpty()) "收到的推送会保存在这里" else "换个关键词试试",
+                    fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary
                 )
             }
         } else {
@@ -322,15 +356,31 @@ fun GroupSection(
     var confirmClear by remember(group) { mutableStateOf(false) }
     // Single-message groups render as a plain card (no group header).
     if (groupItems.size == 1) {
-        SwipeMessage(groupItems[0], onPin = { onPin(groupItems[0]) }, onDelete = { onDelete(groupItems[0]) })
+        SwipeMessage(
+            groupItems[0], showGroupTag = true,
+            onPin = { onPin(groupItems[0]) }, onDelete = { onDelete(groupItems[0]) }
+        )
         return
     }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 group.ifBlank { "默认分组" }, fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold, color = c.text, modifier = Modifier.weight(1f)
+                fontWeight = FontWeight.SemiBold, color = c.text
             )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.height(20.dp).clip(RoundedCornerShape(10.dp)).background(c.greyLighten5)
+                    .border(0.5.dp, c.dividerLight, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "${groupItems.size}", fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium, color = c.greyDarken2
+                )
+            }
+            Spacer(Modifier.weight(1f))
             if (confirmClear) {
                 Capsule("确认清除", textColor = Color(0xFFCF222E)) {
                     confirmClear = false; onClearGroup()
@@ -386,7 +436,7 @@ fun GroupSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwipeMessage(item: MessageItem, onPin: () -> Unit, onDelete: () -> Unit) {
+fun SwipeMessage(item: MessageItem, showGroupTag: Boolean = false, onPin: () -> Unit, onDelete: () -> Unit) {
     val c = LocalBark.current
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
         when (value) {
@@ -433,7 +483,7 @@ fun SwipeMessage(item: MessageItem, onPin: () -> Unit, onDelete: () -> Unit) {
             }
         }
     ) {
-        MessageCard(item, onPin = onPin, onDelete = onDelete)
+        MessageCard(item, showGroupTag = showGroupTag, onPin = onPin, onDelete = onDelete)
     }
 }
 
@@ -441,6 +491,7 @@ fun SwipeMessage(item: MessageItem, onPin: () -> Unit, onDelete: () -> Unit) {
 @Composable
 fun MessageCard(
     item: MessageItem,
+    showGroupTag: Boolean = false,
     ghost: Boolean = false,
     overlayAlpha: Float = 0f,
     onPin: () -> Unit = {},
@@ -467,7 +518,24 @@ fun MessageCard(
                 .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 12.dp)
         ) {
             if (item.title.isNotBlank()) {
-                Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                        color = c.text, modifier = Modifier.weight(1f)
+                    )
+                    if (showGroupTag && item.group.isNotBlank()) {
+                        Box(
+                            Modifier.height(20.dp).clip(RoundedCornerShape(10.dp))
+                                .background(c.accentBlue).padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                item.group, fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium, color = c.blueDarken1
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
             }
             if (item.subtitle.isNotBlank()) {
@@ -1106,9 +1174,9 @@ fun BarkHistoryPreview() {
     val items = listOf(
         MessageItem(1, "服务器 CPU 告警", "", "api 节点 CPU 使用率超过 90%，持续 5 分钟，请及时检查。", "", "Monitor", "", now - 5 * 60_000, false),
         MessageItem(2, "内存使用率提醒", "", "可用内存低于 15%，建议重启占用最高的服务。", "", "Monitor", "", now - 26 * 60_000, false),
-        MessageItem(3, "短信转发", "", "【银行】账户尾号 1234 收到一笔转账，余额变动提醒。", "", "sms", "", now - 2 * 3_600_000, false),
-        MessageItem(4, "服务告警", "", "推送网关响应延迟超过 2 秒，已自动切换备用节点。", "", "alert", "", now - 5 * 3_600_000, false),
-        MessageItem(5, "备份完成", "", "每日备份已完成，文件大小 128 MB，校验通过。", "", "backup", "", now - 26 * 3_600_000, false)
+        MessageItem(3, "银行账户变动", "", "账户尾号 1234 收到一笔转账，余额变动提醒。", "", "短信转发", "", now - 2 * 3_600_000, false),
+        MessageItem(4, "网关延迟告警", "", "推送网关响应延迟超过 2 秒，已自动切换备用节点。", "", "服务告警", "", now - 5 * 3_600_000, false),
+        MessageItem(5, "每日备份完成", "", "备份文件大小 128 MB，校验通过。", "", "备份", "", now - 26 * 3_600_000, false)
     )
     Box(Modifier.size(412.dp, 893.dp).background(c.background)) {
         HistoryPage(previewItems = items, previewExpanded = setOf("Monitor"))
