@@ -340,6 +340,15 @@ fun exampleCommand(mode: String, base: String, key: String): String = when (mode
     else -> "curl -X GET '$base/$key/title/body?group=example&ttl=600'"
 }
 
+/**
+ * Display-only command: non-breaking spaces in "curl -X GET 'https://…" so the
+ * line never wraps right after GET; wrapping happens inside the URL instead.
+ * Copy/test still use exampleCommand with normal spaces.
+ */
+fun displayCommand(mode: String, base: String, key: String): String =
+    exampleCommand(mode, base, key)
+        .replaceFirst("curl -X $mode '", "curl\u00A0-X\u00A0$mode\u00A0'")
+
 @Composable
 fun highlightedCommand(command: String): androidx.compose.ui.text.AnnotatedString {
     val c = LocalBark.current
@@ -424,11 +433,7 @@ fun HomePage(
             .padding(top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                currentServer.substringBefore('/'), fontSize = 34.sp,
-                fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.weight(1f)
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(c.card)
                     .border(0.5.dp, c.border, CircleShape)
@@ -436,6 +441,10 @@ fun HomePage(
                 contentAlignment = Alignment.Center
             ) { ResIcon(R.drawable.ic_add, "添加服务器", Modifier.size(22.dp), c.text) }
         }
+        Text(
+            currentServer.substringBefore('/'), fontSize = 34.sp,
+            fontWeight = FontWeight.Bold, color = c.text
+        )
 
         // Permission card
         CardBox {
@@ -448,6 +457,12 @@ fun HomePage(
                     ResIcon(
                         R.drawable.ic_bell, null, Modifier.size(20.dp),
                         if (granted) c.green else c.orange
+                    )
+                    // Badge dot at the bell's top-right.
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp)
+                            .size(8.dp).clip(CircleShape).background(c.green)
+                            .border(1.5.dp, c.card, CircleShape)
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -496,7 +511,7 @@ fun HomePage(
                     listOf("GET", "POST", "JSON").forEach { m ->
                         Text(
                             m, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                            fontWeight = if (mode == m) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = if (mode == m) FontWeight.Bold else FontWeight.Normal,
                             color = if (mode == m) c.text else c.greyBase,
                             modifier = Modifier
                                 .pressClickable(pressedAlpha = 0.64f) {
@@ -525,7 +540,7 @@ fun HomePage(
                         label = "exampleMode"
                     ) { m ->
                         Text(
-                            highlightedCommand(exampleCommand(m, base, displayKey)),
+                            highlightedCommand(displayCommand(m, base, displayKey)),
                             fontSize = 12.sp, fontWeight = FontWeight.Normal,
                             fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp
                         )
@@ -629,7 +644,17 @@ fun HomePage(
                     Box(
                         Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
                         contentAlignment = Alignment.Center
-                    ) { ResIcon(icon, label, Modifier.size(18.dp), colors.second) }
+                    ) {
+                        ResIcon(
+                            icon, label,
+                            Modifier.size(18.dp).then(
+                                // Key icon stands vertical (bow up, shaft down).
+                                if (icon == R.drawable.ic_key)
+                                    Modifier.graphicsLayer { rotationZ = 90f } else Modifier
+                            ),
+                            colors.second
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Text(
                         label, fontSize = 17.sp, fontWeight = FontWeight.Normal,
@@ -639,7 +664,7 @@ fun HomePage(
                 }
                 if (i < rows.lastIndex) {
                     Spacer(Modifier.height(4.dp))
-                    Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.5.dp).background(c.divider))
+                    Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.75.dp).background(c.divider))
                     Spacer(Modifier.height(4.dp))
                 }
             }
@@ -652,10 +677,10 @@ fun HomePage(
             Text("查看推送参数和常见问题", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DocButton("推送参数", R.drawable.ic_book, Modifier.weight(1f)) {
+                DocButton("推送参数", R.drawable.ic_book_outline, Modifier.weight(1f)) {
                     openUrl(ctx, "https://bark.day.app/#/tutorial")
                 }
-                DocButton("常见问题", R.drawable.ic_help, Modifier.weight(1f)) {
+                DocButton("常见问题", R.drawable.ic_help_outline, Modifier.weight(1f)) {
                     openUrl(ctx, "https://github.com/Finb/Bark")
                 }
             }
@@ -720,7 +745,7 @@ fun AddServerDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
 @Composable
 fun BarkHomePreview() {
     val c = LocalBark.current
-    Box(Modifier.size(412.dp, 915.dp).background(c.background)) {
+    Box(Modifier.size(412.dp, 893.dp).background(c.background)) {
         HomePage(
             token = "wJGSgHmVVAEXGWYfNMtaXTfakeToken1234567890abcdWXYZ",
             tokenError = "", fetching = false, retry = {},

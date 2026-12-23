@@ -41,11 +41,13 @@ jobs:
           echo "--- screenshot outputs ---"
           find app/build -path '*roborazzi*' -name '*.png' -exec ls -lh {} \;
           mkdir -p preview-out
-          PNG=$(find app/build -path '*roborazzi*' -name '*.png' | head -n 1)
-          test -n "$PNG"
-          cp "$PNG" preview-out/bark-preview.png
-          ls -lh preview-out/bark-preview.png
+          for n in bark-preview-1-server-light bark-preview-2-history-light bark-preview-3-settings-light bark-preview-4-server-dark; do
+            PNG=$(find app/build -path '*roborazzi*' -name "$n.png" | head -n 1)
+            test -n "$PNG"
+            cp "$PNG" "preview-out/$n.png"
+          done
+          ls -lh preview-out/
       - uses: actions/upload-artifact@v4
         with:
-          name: bark-preview
-          path: preview-out/bark-preview.png
+          name: bark-previews
+          path: preview-out/*.png

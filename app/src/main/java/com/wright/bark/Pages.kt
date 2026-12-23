@@ -98,20 +98,24 @@ fun relativeTime(t: Long): String {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun HistoryPage(scrollSignal: Int = 0) {
+fun HistoryPage(
+    scrollSignal: Int = 0,
+    previewItems: List<MessageItem>? = null,
+    previewExpanded: Set<String> = emptySet()
+) {
     val c = LocalBark.current
     val ctx = LocalContext.current
-    var items by remember { mutableStateOf(HistoryStore.list(ctx)) }
+    var items by remember { mutableStateOf(previewItems ?: HistoryStore.list(ctx)) }
     var query by remember { mutableStateOf("") }
     var groupFilter by remember { mutableStateOf<String?>(null) }
-    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedGroups by remember { mutableStateOf(previewExpanded) }
     var confirmClearAll by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     LaunchedEffect(scrollSignal) {
         if (scrollSignal > 0 && items.isNotEmpty()) listState.animateScrollToItem(0)
     }
 
-    fun reload() { items = HistoryStore.list(ctx) }
+    fun reload() { if (previewItems == null) items = HistoryStore.list(ctx) }
 
     val filtered = items.filter {
         (groupFilter == null || it.group == groupFilter) &&
@@ -147,7 +151,7 @@ fun HistoryPage(scrollSignal: Int = 0) {
                 color = c.text, modifier = Modifier.weight(1f)
             )
             if (items.isNotEmpty()) {
-                val anyCollapsed = groups.keys.any { it !in expandedGroups }
+                val anyCollapsed = groups.entries.any { it.value.size > 1 && it.key !in expandedGroups }
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(c.card)
                         .border(0.5.dp, c.border, CircleShape)
@@ -176,6 +180,7 @@ fun HistoryPage(scrollSignal: Int = 0) {
                 }
             }
         }
+        if (previewItems == null) {
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             query, { query = it },
@@ -201,6 +206,7 @@ fun HistoryPage(scrollSignal: Int = 0) {
                     GroupChip(g.ifBlank { "默认分组" }, groupFilter == g) { groupFilter = g }
                 }
             }
+        }
         }
         Spacer(Modifier.height(12.dp))
         if (filtered.isEmpty()) {
@@ -240,7 +246,11 @@ fun HistoryPage(scrollSignal: Int = 0) {
                                     onPin = { item ->
                                         HistoryStore.setPinned(ctx, item.id, !item.pinned); reload()
                                     },
-                                    onDelete = { item -> HistoryStore.delete(ctx, item.id); reload() }
+                                    onDelete = { item -> HistoryStore.delete(ctx, item.id); reload() },
+                                    onViewAll = {
+                                        groupFilter = group
+                                        expandedGroups = expandedGroups + group
+                                    }
                                 )
                             }
                         }
@@ -274,6 +284,7 @@ fun Capsule(
     text: String,
     icon: Int? = null,
     textColor: Color? = null,
+    iconFirst: Boolean = false,
     onClick: () -> Unit
 ) {
     val c = LocalBark.current
@@ -284,8 +295,12 @@ fun Capsule(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null && iconFirst) {
+            ResIcon(icon, null, Modifier.size(14.dp), c.greyDarken2)
+            Spacer(Modifier.width(2.dp))
+        }
         Text(text, fontSize = 12.sp, fontWeight = FontWeight.Normal, color = textColor ?: c.greyDarken3)
-        if (icon != null) {
+        if (icon != null && !iconFirst) {
             Spacer(Modifier.width(2.dp))
             ResIcon(icon, null, Modifier.size(14.dp), c.greyDarken2)
         }
@@ -300,15 +315,21 @@ fun GroupSection(
     onToggle: () -> Unit,
     onClearGroup: () -> Unit,
     onPin: (MessageItem) -> Unit,
-    onDelete: (MessageItem) -> Unit
+    onDelete: (MessageItem) -> Unit,
+    onViewAll: () -> Unit = {}
 ) {
     val c = LocalBark.current
     var confirmClear by remember(group) { mutableStateOf(false) }
+    // Single-message groups render as a plain card (no group header).
+    if (groupItems.size == 1) {
+        SwipeMessage(groupItems[0], onPin = { onPin(groupItems[0]) }, onDelete = { onDelete(groupItems[0]) })
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 group.ifBlank { "默认分组" }, fontSize = 16.sp,
-                fontWeight = FontWeight.Medium, color = c.text, modifier = Modifier.weight(1f)
+                fontWeight = FontWeight.SemiBold, color = c.text, modifier = Modifier.weight(1f)
             )
             if (confirmClear) {
                 Capsule("确认清除", textColor = Color(0xFFCF222E)) {
@@ -318,7 +339,7 @@ fun GroupSection(
                 Capsule("取消") { confirmClear = false }
             } else {
                 if (groupItems.size > 1) {
-                    if (expanded) Capsule("Show less", R.drawable.ic_expand_less) { onToggle() }
+                    if (expanded) Capsule("收起", R.drawable.ic_expand_more, iconFirst = true) { onToggle() }
                     else Capsule("查看全部 ${groupItems.size} 条", R.drawable.ic_chevron_right) { onToggle() }
                     Spacer(Modifier.width(8.dp))
                 }
@@ -335,6 +356,9 @@ fun GroupSection(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 groupItems.forEach { item ->
                     SwipeMessage(item, onPin = { onPin(item) }, onDelete = { onDelete(item) })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Capsule("查看全部 ${groupItems.size} 条", R.drawable.ic_chevron_right) { onViewAll() }
                 }
             }
         } else {
@@ -443,7 +467,7 @@ fun MessageCard(
                 .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 12.dp)
         ) {
             if (item.title.isNotBlank()) {
-                Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Normal, color = c.text)
+                Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
                 Spacer(Modifier.height(6.dp))
             }
             if (item.subtitle.isNotBlank()) {
@@ -489,14 +513,19 @@ fun SettingsPage(
     tokenError: String,
     fetching: Boolean,
     retry: () -> Unit,
-    scrollSignal: Int = 0
+    scrollSignal: Int = 0,
+    // Screenshot-preview sample values; null = real values in the app.
+    previewCount: Int? = null,
+    previewTokenDisplay: String? = null,
+    previewRunId: String? = null,
+    previewArchive: Boolean? = null
 ) {
     val c = LocalBark.current
     val ctx = LocalContext.current
     val prefs = remember { HistoryStore.prefs(ctx) }
-    var count by remember { mutableStateOf(HistoryStore.list(ctx).size) }
+    var count by remember { mutableStateOf(previewCount ?: HistoryStore.list(ctx).size) }
     var archiveByDefault by remember {
-        mutableStateOf(prefs.getBoolean("archive_by_default", true))
+        mutableStateOf(previewArchive ?: prefs.getBoolean("archive_by_default", true))
     }
     var showImportExport by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
@@ -621,7 +650,7 @@ fun SettingsPage(
         SettingsGroup {
             SettingRow(
                 "Device Token",
-                if (token.isEmpty()) "未获取" else maskToken(token)
+                previewTokenDisplay ?: if (token.isEmpty()) "未获取" else maskToken(token)
             ) { if (token.isNotEmpty()) copyText(ctx, "token", token) else retry() }
             GroupDivider()
             if (tokenError.isNotEmpty()) {
@@ -638,7 +667,7 @@ fun SettingsPage(
                 )
                 GroupDivider()
             }
-            SettingRow("GitHub Run ID", BuildConfig.GITHUB_RUN_ID, valueColor = c.greyDarken2) {
+            SettingRow("GitHub Run ID", previewRunId ?: BuildConfig.GITHUB_RUN_ID, valueColor = c.greyDarken2) {
                 val id = BuildConfig.GITHUB_RUN_ID
                 openUrl(
                     ctx,
@@ -654,6 +683,7 @@ fun SettingsPage(
             )
         }
 
+        if (previewCount == null) {
         SectionHeader("说明")
         SettingsGroup {
             Text(
@@ -663,6 +693,7 @@ fun SettingsPage(
             )
         }
 
+        }
         SectionHeader("其他")
         SettingsGroup {
             SettingRow("常见问题", "") { openUrl(ctx, "https://github.com/Finb/Bark") }
@@ -673,6 +704,7 @@ fun SettingsPage(
                 openUrl(ctx, "https://github.com/zhuzihao130619-tech/bark-android")
             }
         }
+        if (previewCount == null) {
         Spacer(Modifier.height(24.dp))
         Text(
             "Bark Android ${BuildConfig.VERSION_NAME}\n" +
@@ -680,6 +712,7 @@ fun SettingsPage(
             fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
             lineHeight = 18.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
         )
+        }
     }
 }
 
@@ -1059,5 +1092,39 @@ fun RingtonePage(onBack: () -> Unit) {
             fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
             modifier = Modifier.padding(horizontal = 13.dp)
         )
+    }
+}
+
+// ---------------------------------------------------------------- previews
+// Real-UI previews rendered by Roborazzi screenshot tests in CI (412x893dp,
+// 9:19.5). Sample data only; the app itself shows real values.
+
+@Composable
+fun BarkHistoryPreview() {
+    val c = LocalBark.current
+    val now = System.currentTimeMillis()
+    val items = listOf(
+        MessageItem(1, "服务器 CPU 告警", "", "api 节点 CPU 使用率超过 90%，持续 5 分钟，请及时检查。", "", "Monitor", "", now - 5 * 60_000, false),
+        MessageItem(2, "内存使用率提醒", "", "可用内存低于 15%，建议重启占用最高的服务。", "", "Monitor", "", now - 26 * 60_000, false),
+        MessageItem(3, "短信转发", "", "【银行】账户尾号 1234 收到一笔转账，余额变动提醒。", "", "sms", "", now - 2 * 3_600_000, false),
+        MessageItem(4, "服务告警", "", "推送网关响应延迟超过 2 秒，已自动切换备用节点。", "", "alert", "", now - 5 * 3_600_000, false),
+        MessageItem(5, "备份完成", "", "每日备份已完成，文件大小 128 MB，校验通过。", "", "backup", "", now - 26 * 3_600_000, false)
+    )
+    Box(Modifier.size(412.dp, 893.dp).background(c.background)) {
+        HistoryPage(previewItems = items, previewExpanded = setOf("Monitor"))
+        FloatingTabBar(1, {}, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+fun BarkSettingsPreview() {
+    val c = LocalBark.current
+    Box(Modifier.size(412.dp, 893.dp).background(c.background)) {
+        SettingsPage(
+            token = "", tokenError = "", fetching = false, retry = {},
+            previewCount = 225, previewTokenDisplay = "29****a36b",
+            previewRunId = "11814873056", previewArchive = true
+        )
+        FloatingTabBar(2, {}, Modifier.align(Alignment.BottomCenter))
     }
 }

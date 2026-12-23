@@ -56,7 +56,7 @@ private fun dark() = BarkColors(
     Color(0xFF202226), Color(0xFF1C1F24), Color(0xFF35383E), Color(0xFF30333A),
     Color(0xFF0F345C), Color(0xFF1E444B), Color(0xFF5C3C0F),
     Color(0xFFD2A8FF), Color(0xFFFF7B72), Color(0xFFA5D6FF), Color(0xFF2C2C2E),
-    Color(0xFF30D158).copy(alpha = 0.12f), Color(0xFF30D158), Color(0xFF5C3C0F), Color(0xFFFFA040),
+    Color(0xFF34C759).copy(alpha = 0.12f), Color(0xFF34C759), Color(0xFF5C3C0F), Color(0xFFFFA040),
     Color(0xFFE0E0E0), Color(0xFFEEEEEE), Color(0xFF1C1C1C),
     Color(0xFF30D158)
 )
@@ -65,8 +65,10 @@ val LocalBark = staticCompositionLocalOf<BarkColors> { light() }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BarkTheme(content: @Composable () -> Unit) {
-    val darkTheme = isSystemInDarkTheme()
+fun BarkTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit
+) {
     val c = if (darkTheme) dark() else light()
     // Fixed fontScale=1: prevents system font enlargement inflating the replica UI.
     val density = LocalDensity.current
