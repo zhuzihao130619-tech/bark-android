@@ -315,11 +315,13 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
                 val uri = resolveSound(sound)
                 ChannelSpec(
                     "bark_sound_" + (uri?.toString()?.hashCode() ?: 0),
-                    "Bark 自定义铃声推送", NotificationManager.IMPORTANCE_DEFAULT, uri, false, true
+                    "Bark 自定义铃声推送", NotificationManager.IMPORTANCE_HIGH, uri, false, true
                 )
             }
             else -> {
-                // active -> IMPORTANCE_DEFAULT (Hark mapping); sound follows ringtone pref.
+                // active (and no level) -> IMPORTANCE_HIGH so normal pushes peek
+                // as heads-up banners, matching pre-1.3.0 bark_default behavior.
+                // Sound follows ringtone pref.
                 val uri = when (prefs.getString("ringtone_mode", "default")) {
                     "silent" -> null
                     "file" -> prefs.getString("ringtone_uri", "")?.takeIf { it.isNotBlank() }
@@ -328,7 +330,7 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
                 }
                 ChannelSpec(
                     "bark_active_" + (uri?.toString()?.hashCode() ?: 0),
-                    "Bark 推送", NotificationManager.IMPORTANCE_DEFAULT, uri, false, true
+                    "Bark 推送", NotificationManager.IMPORTANCE_HIGH, uri, false, true
                 )
             }
         }
