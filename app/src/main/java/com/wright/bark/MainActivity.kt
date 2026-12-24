@@ -211,17 +211,11 @@ fun BarkApp(openHistory: State<Boolean>) {
     var token by remember { mutableStateOf(prefs.getString("fcm_token", "") ?: "") }
     var tokenError by remember { mutableStateOf(prefs.getString("token_error", "") ?: "") }
     var fetching by remember { mutableStateOf(false) }
-    var servers by remember {
-        mutableStateOf(
-            try {
-                val arr = JSONArray(prefs.getString("servers", "[\"api.day.app\"]"))
-                List(arr.length()) { arr.getString(it) }.ifEmpty { listOf("api.day.app") }
-            } catch (e: Exception) { listOf("api.day.app") }
-        )
-    }
-    var currentServer by remember {
-        mutableStateOf(prefs.getString("current_server", "api.day.app") ?: "api.day.app")
-    }
+    var servers by remember { mutableStateOf(ServerStore.load(ctx)) }
+    var currentId by remember { mutableStateOf(ServerStore.currentId(ctx)) }
+    var registering by remember { mutableStateOf(false) }
+    var registerError by remember { mutableStateOf("") }
+    val current = servers.firstOrNull { it.id == currentId } ?: servers.first()
 
     LaunchedEffect(openHistory.value) { if (openHistory.value) tab = 1 }
 
@@ -229,11 +223,29 @@ fun BarkApp(openHistory: State<Boolean>) {
         if (i == tab) scrollSignal++ // re-tap current tab: scroll to top
         else { tab = i; prefs.edit().putInt("last_tab", i).apply() }
     }
-    fun updateServers(list: List<String>, current: String) {
-        servers = list; currentServer = current
-        prefs.edit()
-            .putString("servers", JSONArray(list).toString())
-            .putString("current_server", current).apply()
+    fun updateServers(list: List<BarkServer>, curId: String) {
+        val l = list.ifEmpty { listOf(ServerStore.newServer(ServerStore.DEFAULT_SERVER)) }
+        val id = if (l.any { it.id == curId }) curId else l.first().id
+        servers = l; currentId = id
+        ServerStore.save(ctx, l, id)
+    }
+    /** iOS ServerManager.register: POST /register, store the returned short key. */
+    fun registerServer(s: BarkServer, key: String = s.key, onDone: (String?) -> Unit = {}) {
+        if (token.isEmpty()) { registerError = "尚未获取 FCM Token"; onDone(registerError); return }
+        registering = true; registerError = ""
+        thread {
+            val r = ServerStore.register(s, token, key)
+            Handler(Looper.getMainLooper()).post {
+                registering = false
+                when (r) {
+                    is ServerStore.RegisterResult.Ok -> {
+                        updateServers(servers.map { if (it.id == s.id) it.copy(key = r.key) else it }, currentId)
+                        onDone(null)
+                    }
+                    is ServerStore.RegisterResult.Fail -> { registerError = r.message; onDone(r.message) }
+                }
+            }
+        }
     }
 
     fun fetchToken() {
@@ -267,13 +279,20 @@ fun BarkApp(openHistory: State<Boolean>) {
         }
     }
     LaunchedEffect(Unit) { if (token.isEmpty()) fetchToken() }
+    // Register the selected server as soon as a token exists and it has no key yet.
+    LaunchedEffect(token, currentId) {
+        if (token.isNotEmpty() && current.key.isEmpty() && !registering) registerServer(current)
+    }
 
     Box(Modifier.fillMaxSize().background(c.background)) {
         when (tab) {
             0 -> HomePage(
                 token = token, tokenError = tokenError, fetching = fetching, retry = ::fetchToken,
-                servers = servers, currentServer = currentServer,
-                onServersChange = ::updateServers, scrollSignal = scrollSignal
+                servers = servers, current = current,
+                onServersChange = ::updateServers,
+                onRegister = { srv, key, done -> registerServer(srv, key, done) },
+                registering = registering, registerError = registerError,
+                scrollSignal = scrollSignal
             )
             1 -> HistoryPage(scrollSignal)
             else -> SettingsPage(token, tokenError, fetching, ::fetchToken, scrollSignal)
@@ -318,7 +337,7 @@ fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier
                 ) else ResIcon(R.drawable.ic_history, label, Modifier.size(23.dp), tint)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    label, fontSize = 11.sp, color = tint,
+                    label, fontSize = 10.sp, color = tint,
                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
                 )
             }
@@ -342,13 +361,50 @@ fun ResIcon(res: Int, desc: String?, modifier: Modifier = Modifier, tint: Color)
     Image(painterResource(res), desc, modifier, colorFilter = ColorFilter.tint(tint))
 }
 
+/**
+ * Real request for「发送测试」, same as iOS HomeViewModel: the selected mode
+ * with title/body/group=example/ttl=600. Blocking. Returns (code, body).
+ */
+fun sendExample(mode: String, base: String, key: String): Pair<Int, String> {
+    val enc = { v: String -> java.net.URLEncoder.encode(v, "UTF-8") }
+    val conn: HttpURLConnection = when (mode) {
+        "POST" -> (URL("$base/$key").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        }
+        "JSON" -> (URL("$base/push").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        else -> URL("$base/$key/title/body?group=example&ttl=600").openConnection() as HttpURLConnection
+    }
+    conn.connectTimeout = 10000; conn.readTimeout = 10000
+    try {
+        when (mode) {
+            "POST" -> conn.outputStream.use {
+                it.write("title=title&body=body&group=example&ttl=600".toByteArray())
+            }
+            "JSON" -> conn.outputStream.use {
+                it.write(org.json.JSONObject().apply {
+                    put("device_key", key); put("title", "title"); put("body", "body")
+                    put("group", "example"); put("ttl", 600)
+                }.toString().toByteArray())
+            }
+        }
+        val code = conn.responseCode
+        val text = try { conn.inputStream.bufferedReader().readText() }
+            catch (_: Exception) { conn.errorStream?.bufferedReader()?.readText() ?: "" }
+        return code to text
+    } finally { conn.disconnect() }
+}
+
 fun exampleCommand(mode: String, base: String, key: String): String = when (mode) {
     "POST" -> "curl -X POST '$base/$key' " +
         "-H 'Content-Type: application/x-www-form-urlencoded' " +
-        "-d 'title=title&body=body&group=example'"
+        "-d 'title=title&body=body&group=example&ttl=600'"
     "JSON" -> "curl -X POST '$base/push' " +
         "-H 'Content-Type: application/json' " +
-        "-d '{\"device_key\":\"$key\",\"title\":\"title\",\"body\":\"body\",\"group\":\"example\"}'"
+        "-d '{\"device_key\":\"$key\",\"title\":\"title\",\"body\":\"body\",\"group\":\"example\",\"ttl\":600}'"
     else -> "curl -X GET '$base/$key/title/body?group=example&ttl=600'"
 }
 
@@ -387,9 +443,12 @@ fun HomePage(
     tokenError: String,
     fetching: Boolean,
     retry: () -> Unit,
-    servers: List<String> = listOf("api.day.app"),
-    currentServer: String = "api.day.app",
-    onServersChange: (List<String>, String) -> Unit = { _, _ -> },
+    servers: List<BarkServer> = listOf(BarkServer("preview", ServerStore.DEFAULT_SERVER, "")),
+    current: BarkServer = servers.first(),
+    onServersChange: (List<BarkServer>, String) -> Unit = { _, _ -> },
+    onRegister: (BarkServer, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    registering: Boolean = false,
+    registerError: String = "",
     scrollSignal: Int = 0,
     previewGranted: Boolean? = null
 ) {
@@ -415,16 +474,17 @@ fun HomePage(
 
     if (subPage != null) {
         when (subPage) {
-            "servers" -> ServersPage(servers, currentServer, onServersChange) { subPage = null }
+            "servers" -> ServersPage(servers, current.id, onServersChange, onRegister) { subPage = null }
             "encryption" -> EncryptionPage { subPage = null }
             else -> RingtonePage { subPage = null }
         }
         return
     }
 
-    val base = serverBase(currentServer)
-    val displayKey = if (token.isEmpty()) "<设备Key>" else truncateKey(token)
-    val fullUrl = "$base/$token/title/body?group=example&ttl=600"
+    val base = current.base
+    val key = current.key
+    val displayKey = key.ifEmpty { "<设备Key>" }
+    val isOfficial = current.host == "api.day.app"
 
     if (showAddServer) {
         AddServerDialog(
@@ -432,7 +492,13 @@ fun HomePage(
             onAdd = { raw ->
                 val s = normalizeServer(raw)
                 if (s.isNotEmpty()) {
-                    onServersChange(if (s in servers) servers else servers + s, s)
+                    val existing = servers.firstOrNull { it.host == s }
+                    if (existing != null) onServersChange(servers, existing.id)
+                    else {
+                        val srv = ServerStore.newServer(raw)
+                        onServersChange(servers + srv, srv.id)
+                        onRegister(srv, "") { }
+                    }
                 }
                 showAddServer = false
             }
@@ -454,7 +520,7 @@ fun HomePage(
             ) { ResIcon(R.drawable.ic_add, "添加服务器", Modifier.size(22.dp), c.text) }
         }
         Text(
-            currentServer.substringBefore('/'), fontSize = 34.sp,
+            current.displayName, fontSize = 34.sp,
             fontWeight = FontWeight.Bold, color = c.text
         )
 
@@ -511,7 +577,10 @@ fun HomePage(
             Spacer(Modifier.height(14.dp))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
-                    .pressClickable(enabled = tokenError.isNotEmpty(), disabledAlpha = 1f) { retry() }
+                    .pressClickable(
+                        enabled = tokenError.isNotEmpty() || (token.isNotEmpty() && key.isEmpty() && !registering),
+                        disabledAlpha = 1f
+                    ) { if (tokenError.isNotEmpty() || token.isEmpty()) retry() else onRegister(current, "") { } }
                     .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -548,6 +617,16 @@ fun HomePage(
                         fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.secondary,
                         modifier = Modifier.pressClickable { retry() }
                     )
+                } else if (key.isEmpty()) {
+                    Text(
+                        when {
+                            registering -> "正在向 ${current.host} 注册设备…"
+                            registerError.isNotEmpty() -> "$registerError，点此重试"
+                            else -> "设备尚未注册到该服务器，点此注册"
+                        },
+                        fontSize = 13.sp,
+                        color = if (registerError.isNotEmpty() && !registering) Color(0xFFCF222E) else c.secondary
+                    )
                 } else {
                     AnimatedContent(
                         targetState = mode,
@@ -574,15 +653,15 @@ fun HomePage(
                     Text(
                         "复制", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text,
                         modifier = Modifier.weight(1f)
-                            .pressClickable(enabled = token.isNotEmpty(), pressedAlpha = 0.50f) {
-                                copyText(ctx, "command", exampleCommand(mode, base, token))
+                            .pressClickable(enabled = key.isNotEmpty(), pressedAlpha = 0.50f) {
+                                copyText(ctx, "command", exampleCommand(mode, base, key))
                             }
                             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp)
                     )
                     Box(Modifier.width(1.dp).height(24.dp).background(c.divider))
                     Box(
                         Modifier.width(42.dp).fillMaxHeight()
-                            .pressClickable(enabled = token.isNotEmpty()) { menu = true },
+                            .pressClickable(enabled = key.isNotEmpty()) { menu = true },
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -590,40 +669,32 @@ fun HomePage(
                             Modifier.size(18.dp), colorFilter = ColorFilter.tint(c.text)
                         )
                         DropdownMenu(menu, { menu = false }) {
+                            // Same items as iOS HomeViewController.copy menu.
                             DropdownMenuItem(
-                                text = { Text("复制完整命令") },
-                                onClick = {
-                                    menu = false
-                                    copyText(ctx, "command", exampleCommand(mode, base, token))
-                                })
+                                text = { Text("复制地址和Key") },
+                                onClick = { menu = false; copyText(ctx, "url", current.addressWithKey) })
                             DropdownMenuItem(
-                                text = { Text("仅复制 URL") },
-                                onClick = { menu = false; copyText(ctx, "url", fullUrl) })
-                            DropdownMenuItem(
-                                text = { Text("仅复制设备 Key") },
-                                onClick = { menu = false; copyText(ctx, "key", token) })
+                                text = { Text("复制Key") },
+                                onClick = { menu = false; copyText(ctx, "key", key) })
                         }
                     }
                 }
                 Row(
                     Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
                         .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
-                        .pressClickable(enabled = token.isNotEmpty()) {
+                        .pressClickable(enabled = key.isNotEmpty()) {
                             testResult = "正在发送…"
+                            val m = mode
                             thread {
                                 val r = try {
-                                    val conn = URL("$base/$token/Bark测试/这是一条测试推送?group=example")
-                                        .openConnection() as HttpURLConnection
-                                    conn.connectTimeout = 10000; conn.readTimeout = 10000
-                                    val code = conn.responseCode
-                                    val bodyText = try {
-                                        conn.inputStream.bufferedReader().readText()
-                                    } catch (e: Exception) {
-                                        conn.errorStream?.bufferedReader()?.readText() ?: ""
-                                    }
-                                    val note = if (currentServer == "api.day.app")
+                                    val code: Int
+                                    val bodyText: String
+                                    sendExample(m, base, key).let { code = it.first; bodyText = it.second }
+                                    val msg = try { org.json.JSONObject(bodyText).optString("message") }
+                                        catch (_: Exception) { "" }.ifBlank { bodyText.take(120) }
+                                    val note = if (isOfficial)
                                         "（注：api.day.app 仅支持 APNs，FCM 需自建服务端）" else ""
-                                    "服务器响应 $code：${redactToken(bodyText, token).take(120)}$note"
+                                    "服务器响应 $code：${redactToken(msg, token)}$note"
                                 } catch (e: Exception) { "发送失败：${redactToken(e.message ?: "", token)}" }
                                 Handler(Looper.getMainLooper()).post { testResult = r }
                             }
@@ -765,6 +836,7 @@ fun BarkHomePreview() {
         HomePage(
             token = "dXk9FakeTokenPart1:APA91bFakeTokenPart2_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_fakeTokenPart3xyz",
             tokenError = "", fetching = false, retry = {},
+            servers = listOf(BarkServer("preview", ServerStore.DEFAULT_SERVER, "NGrAbCdEfGhJkLmNoPqRsT")),
             previewGranted = true
         )
         FloatingTabBar(0, {}, Modifier.align(Alignment.BottomCenter))

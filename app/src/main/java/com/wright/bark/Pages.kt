@@ -16,6 +16,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,6 +31,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -65,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
+import kotlin.concurrent.thread
 import java.util.Date
 import java.util.Locale
 
@@ -100,6 +105,30 @@ fun relativeTime(t: Long): String {
         diff < 7 * 86_400_000 -> "${diff / 86_400_000} 天前"
         else -> SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(t))
     }
+}
+
+fun exactTime(t: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(t))
+
+/** iOS MessageDeleteTimeRange: lastHour / today / todayAndYesterday / lastMonth / allTime / beforeToday. */
+fun clearRanges(now: Long = System.currentTimeMillis()): List<Pair<String, LongRange>> {
+    val cal = java.util.Calendar.getInstance().apply {
+        timeInMillis = now
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val today = cal.timeInMillis
+    val yesterday = today - 86_400_000L
+    val end = Long.MAX_VALUE - 1
+    return listOf(
+        "最近一小时" to (now - 3_600_000L)..end,
+        "今天" to today..end,
+        "昨天和今天" to yesterday..end,
+        "最近一个月" to (now - 30L * 86_400_000L)..end,
+        "今天之前" to 0L..today,
+        "昨天之前" to 0L..yesterday,
+        "所有时间" to 0L..end
+    )
 }
 
 // ---------------------------------------------------------------- history
@@ -133,19 +162,20 @@ fun HistoryPage(
     val allGroupNames = items.map { it.group }.distinct()
     val searching = query.isNotEmpty()
 
-    if (confirmClearAll) {
+    var clearRange by remember { mutableStateOf<Pair<String, LongRange>?>(null) }
+    clearRange?.let { (label, range) ->
         AlertDialog(
-            onDismissRequest = { confirmClearAll = false },
+            onDismissRequest = { clearRange = null },
             containerColor = c.card,
-            title = { Text("清空历史消息", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text) },
-            text = { Text("将删除全部 ${items.size} 条历史消息，无法恢复。", fontSize = 13.sp, color = c.secondary) },
+            text = { Text("清除以下时间段的历史消息:\n$label", fontSize = 15.sp, color = c.text) },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmClearAll = false; HistoryStore.clear(ctx); reload()
-                }) { Text("清空", color = Color(0xFFCF222E)) }
+                    clearRange = null
+                    HistoryStore.deleteRange(ctx, range.first, range.last); reload()
+                }) { Text("清除", color = Color(0xFFCF222E)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearAll = false }) { Text("取消", color = c.secondary) }
+                TextButton(onClick = { clearRange = null }) { Text("取消", color = c.secondary) }
             }
         )
     }
@@ -182,9 +212,17 @@ fun HistoryPage(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painterResource(R.drawable.ic_delete), "清空",
+                        painterResource(R.drawable.ic_delete), "清除",
                         Modifier.size(20.dp), colorFilter = ColorFilter.tint(c.text)
                     )
+                    // Same ranges as iOS MessageListViewController clear menu.
+                    DropdownMenu(confirmClearAll, { confirmClearAll = false }) {
+                        clearRanges().forEach { (label, range) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                confirmClearAll = false; clearRange = label to range
+                            })
+                        }
+                    }
                 }
             }
         }
@@ -259,7 +297,8 @@ fun HistoryPage(
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                // iOS MessageTableViewCell: 18 between cells.
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 if (searching) {
                     items(filtered, key = { it.id }) { item ->
@@ -408,7 +447,7 @@ fun GroupSection(
         }
         Spacer(Modifier.height(8.dp))
         if (expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 groupItems.forEach { item ->
                     SwipeMessage(item, onPin = { onPin(item) }, onDelete = { onDelete(item) })
                 }
@@ -417,9 +456,9 @@ fun GroupSection(
                 }
             }
         } else {
-            // Collapsed: top card + up to 2 stacked cards peeking behind
-            // (8dp drop each, scaleX 0.96 / 0.92, dark overlay 0.02 / 0.03).
-            val stack = minOf(2, groupItems.size - 1)
+            // Collapsed like iOS: top card + at most 1 card peeking 8dp behind,
+            // scaleX 1 - 0.04 * index.
+            val stack = minOf(1, groupItems.size - 1)
             val density = LocalDensity.current
             Box(Modifier.padding(bottom = (stack * 8).dp)) {
                 for (idx in stack downTo 1) {
@@ -506,8 +545,8 @@ fun MessageCard(
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Box(
+        // iOS MessageItemView panel: radius 10, no border, no shadow.
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(10.dp))
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -528,7 +567,7 @@ fun MessageCard(
                         item.title, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                         color = c.text, modifier = Modifier.weight(1f)
                     )
-                    if (showGroupTag && item.group.isNotBlank()) {
+                    if (false && showGroupTag && item.group.isNotBlank()) {
                         Box(
                             Modifier.height(20.dp).clip(RoundedCornerShape(10.dp))
                                 .background(c.accentBlue).padding(horizontal = 8.dp),
@@ -557,13 +596,32 @@ fun MessageCard(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     item.url, fontSize = 14.sp, fontWeight = FontWeight.Normal,
-                    color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = c.text
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            if (item.image.isNotBlank() && !ghost) {
+                Spacer(Modifier.height(8.dp))
+                // iOS: placeholder 200x100, width <= 500, height <= 400, radius 4.
+                coil.compose.SubcomposeAsyncImage(
+                    model = item.image, contentDescription = null,
+                    modifier = Modifier.widthIn(max = 500.dp).heightIn(max = 400.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { openUrl(ctx, item.image) },
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    loading = { Box(Modifier.size(200.dp, 100.dp).background(c.codePanel)) },
+                    error = { Box(Modifier.size(200.dp, 100.dp).background(c.codePanel)) }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            // Tap toggles relative / exact time (iOS MessageItemView dateLabel).
+            var exact by remember(item.id) { mutableStateOf(false) }
             Text(
-                (if (item.pinned) "置顶 · " else "") + relativeTime(item.time),
-                fontSize = 11.sp, fontWeight = FontWeight.Normal, color = c.greyBase
+                (if (item.pinned) "置顶 · " else "") +
+                    (if (exact) exactTime(item.time) else relativeTime(item.time)),
+                fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.greyBase,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null
+                ) { exact = !exact }
             )
             if (!ghost) {
                 DropdownMenu(menu, { menu = false }) {
@@ -741,7 +799,7 @@ fun SettingsPage(
             Row(
                 Modifier.fillMaxWidth().height(44.dp)
                     .pressClickable(pressedAlpha = 0.64f) { showImportExport = true }
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -753,33 +811,50 @@ fun SettingsPage(
             }
             GroupDivider()
             Row(
-                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 13.dp),
+                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "默认归档", fontSize = 17.sp, fontWeight = FontWeight.Normal,
+                    "默认保存", fontSize = 17.sp, fontWeight = FontWeight.Normal,
                     color = c.text, modifier = Modifier.weight(1f)
                 )
-                Switch(
-                    checked = archiveByDefault,
-                    onCheckedChange = {
-                        archiveByDefault = it
-                        prefs.edit().putBoolean("archive_by_default", it).apply()
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = c.switchGreen,
-                        checkedThumbColor = Color.White,
-                        checkedBorderColor = c.switchGreen,
-                        uncheckedTrackColor = c.greyLighten5,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedBorderColor = c.border
-                    )
+                IosSwitch(archiveByDefault) {
+                    archiveByDefault = it
+                    prefs.edit().putBoolean("archive_by_default", it).apply()
+                }
+            }
+            Text(
+                "当推送请求URL没有指定 isArchive 参数时，将按照此设置来决定是否保存通知消息",
+                fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            )
+        }
+
+        SectionHeader("通知")
+        SettingsGroup {
+            val nm = remember { ctx.getSystemService(android.app.NotificationManager::class.java) }
+            var dndGranted by remember { mutableStateOf(nm?.isNotificationPolicyAccessGranted == true) }
+            // Refresh after returning from the system settings page.
+            @Suppress("DEPRECATION")
+            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                    if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+                        dndGranted = nm?.isNotificationPolicyAccessGranted == true
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+            SettingRow("勿扰模式权限", if (dndGranted) "已授权" else "未授权") {
+                ctx.startActivity(
+                    Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
             Text(
-                "未传 isArchive 参数时，默认把通知保存到本地历史消息。",
+                "level=critical / timeSensitive 的推送需要此权限才能在勿扰模式下响铃（对应 iOS 重要警告）。",
                 fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
-                modifier = Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             )
         }
 
@@ -794,13 +869,13 @@ fun SettingsPage(
                 Text(
                     tokenError, fontSize = 13.sp, color = Color(0xFFCF222E),
                     modifier = Modifier.pressClickable { retry() }
-                        .padding(horizontal = 13.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
                 GroupDivider()
             } else if (fetching && token.isEmpty()) {
                 Text(
                     "正在获取 FCM Token…", fontSize = 13.sp, color = c.secondary,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
                 GroupDivider()
             }
@@ -816,7 +891,7 @@ fun SettingsPage(
             Text(
                 "当前 APK 的 GitHub Actions 构建编号，点击打开对应构建页。本地构建显示 local。",
                 fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
-                modifier = Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             )
         }
 
@@ -826,7 +901,7 @@ fun SettingsPage(
             Text(
                 "官方 api.day.app 仅支持 APNs，实际收 FCM 推送需配合支持 FCM 的自建服务端。",
                 fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary,
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
 
@@ -835,9 +910,9 @@ fun SettingsPage(
         SettingsGroup {
             SettingRow("常见问题", "") { openUrl(ctx, "https://github.com/Finb/Bark") }
             GroupDivider()
-            SettingRow("推送参数文档", "") { openUrl(ctx, "https://bark.day.app/#/tutorial") }
+            SettingRow("使用文档", "") { openUrl(ctx, "https://bark.day.app/#/tutorial") }
             GroupDivider()
-            SettingRow("源代码", "") {
+            SettingRow("开源代码", "") {
                 openUrl(ctx, "https://github.com/zhuzihao130619-tech/bark-android")
             }
         }
@@ -866,8 +941,8 @@ fun SectionHeader(text: String) {
 fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     val c = LocalBark.current
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(10.dp)),
+        // iOS insetGrouped: no border around the group.
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.card),
         content = content
     )
 }
@@ -875,7 +950,7 @@ fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun GroupDivider() {
     val c = LocalBark.current
-    Box(Modifier.padding(start = 13.dp).fillMaxWidth().height(0.5.dp).background(c.dividerLight))
+    Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(c.dividerLight))
 }
 
 @Composable
@@ -889,7 +964,7 @@ fun SettingRow(
     Row(
         Modifier.fillMaxWidth().height(44.dp)
             .then(if (onClick != null) Modifier.pressClickable(pressedAlpha = 0.64f) { onClick() } else Modifier)
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -897,7 +972,7 @@ fun SettingRow(
             color = c.text, modifier = Modifier.weight(1f)
         )
         if (value.isNotEmpty())
-            Text(value, fontSize = 15.sp, fontWeight = FontWeight.Normal, color = valueColor ?: c.secondary)
+            Text(value, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = valueColor ?: c.greyDarken2)
         if (onClick != null) ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
     }
 }
@@ -930,52 +1005,118 @@ fun SubPageScaffold(title: String, onBack: () -> Unit, content: @Composable Colu
 
 @Composable
 fun ServersPage(
-    servers: List<String>,
-    currentServer: String,
-    onServersChange: (List<String>, String) -> Unit,
+    servers: List<BarkServer>,
+    currentId: String,
+    onServersChange: (List<BarkServer>, String) -> Unit,
+    onRegister: (BarkServer, String, (String?) -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val c = LocalBark.current
     val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
+    // iOS ServerListViewController: online/offline state from GET /ping.
+    var online by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    LaunchedEffect(servers.map { it.base }) {
+        servers.forEach { s ->
+            thread {
+                val ok = ServerStore.ping(s)
+                android.os.Handler(android.os.Looper.getMainLooper()).post { online = online + (s.id to ok) }
+            }
+        }
+    }
+    var actionFor by remember { mutableStateOf<BarkServer?>(null) }
+    var resetFor by remember { mutableStateOf<BarkServer?>(null) }
+    var renameFor by remember { mutableStateOf<BarkServer?>(null) }
+    var deleteFor by remember { mutableStateOf<BarkServer?>(null) }
+    var dialogInput by remember { mutableStateOf("") }
+
+    resetFor?.let { srv ->
+        IosInputDialog(
+            title = "重置或还原Key", message = "重置直接点确定，还原请先输入旧的Key",
+            value = dialogInput, placeholder = "不输入或输入旧的Key",
+            onValueChange = { dialogInput = it },
+            onDismiss = { resetFor = null },
+            onConfirm = {
+                val k = dialogInput.trim(); resetFor = null
+                onRegister(srv, k) { err ->
+                    Toast.makeText(ctx, err ?: "Key 已更新", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+    renameFor?.let { srv ->
+        IosInputDialog(
+            title = "设置服务器名称", message = null,
+            value = dialogInput, placeholder = srv.host,
+            onValueChange = { dialogInput = it },
+            onDismiss = { renameFor = null },
+            onConfirm = {
+                val n = dialogInput.trim().ifBlank { null }; renameFor = null
+                onServersChange(servers.map { if (it.id == srv.id) it.copy(name = n) else it }, currentId)
+            }
+        )
+    }
+    deleteFor?.let { srv ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            containerColor = c.card,
+            text = { Text("确定删除服务器吗？", fontSize = 15.sp, color = c.text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteFor = null
+                    onServersChange(servers.filter { it.id != srv.id }, currentId)
+                }) { Text("确定", color = Color(0xFFCF222E)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("取消", color = c.secondary) } }
+        )
+    }
+
     SubPageScaffold("服务器列表", onBack) {
         SettingsGroup {
             servers.forEachIndexed { i, server ->
-                Row(
-                    Modifier.fillMaxWidth().height(52.dp)
-                        .pressClickable(pressedAlpha = 0.64f) { onServersChange(servers, server) }
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(server, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = c.text)
-                        if (server == "api.day.app")
-                            Text(
-                                "官方服务器（仅 APNs）", fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal, color = c.secondary
-                            )
-                    }
-                    if (server == currentServer)
-                        ResIcon(R.drawable.ic_check, "当前服务器", Modifier.size(20.dp), c.blueDarken1)
-                    if (server != "api.day.app") {
+                Box {
+                    Row(
+                        Modifier.fillMaxWidth().height(60.dp)
+                            .pressClickable(pressedAlpha = 0.64f) { actionFor = server }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val state = online[server.id]
+                        ResIcon(
+                            if (state == false) R.drawable.ic_server_offline else R.drawable.ic_server_online,
+                            if (state == false) "离线" else "在线", Modifier.size(20.dp),
+                            when (state) { true -> c.green; false -> Color(0xFFCF222E); null -> c.greyBase }
+                        )
                         Spacer(Modifier.width(12.dp))
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape)
-                                .pressClickable {
-                                    val list = servers - server
-                                    onServersChange(
-                                        list,
-                                        if (currentServer == server) "api.day.app" else currentServer
-                                    )
-                                    Toast.makeText(ctx, "已删除 $server", Toast.LENGTH_SHORT).show()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painterResource(R.drawable.ic_delete), "删除",
-                                Modifier.size(18.dp), colorFilter = ColorFilter.tint(c.greyBase)
+                        Column(Modifier.weight(1f)) {
+                            Text(server.displayName, fontSize = 17.sp, color = c.text, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (server.key.isEmpty()) "${server.base}（未注册）" else server.addressWithKey,
+                                fontSize = 12.sp, color = c.secondary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (server.id == currentId)
+                            ResIcon(R.drawable.ic_check, "预览服务器", Modifier.size(20.dp), c.blueDarken1)
+                    }
+                    DropdownMenu(actionFor?.id == server.id, { actionFor = null }) {
+                        DropdownMenuItem(text = { Text("复制地址和Key") }, onClick = {
+                            actionFor = null; copyText(ctx, "server", server.addressWithKey)
+                        })
+                        DropdownMenuItem(text = { Text("重置或还原Key") }, onClick = {
+                            actionFor = null; dialogInput = ""; resetFor = server
+                        })
+                        DropdownMenuItem(text = { Text("设为预览服务器") }, onClick = {
+                            actionFor = null; onServersChange(servers, server.id)
+                            if (server.key.isEmpty()) onRegister(server, "") { }
+                        })
+                        DropdownMenuItem(text = { Text("设置服务器名称") }, onClick = {
+                            actionFor = null; dialogInput = server.name ?: ""; renameFor = server
+                        })
+                        if (servers.size > 1) DropdownMenuItem(
+                            text = { Text("删除服务器", color = Color(0xFFCF222E)) },
+                            onClick = { actionFor = null; deleteFor = server })
                     }
                 }
                 if (i < servers.lastIndex) GroupDivider()
@@ -983,17 +1124,17 @@ fun ServersPage(
         }
         Spacer(Modifier.height(16.dp))
         CardBox {
-            Text("添加服务器", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
+            Text("添加私有服务器", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
             Spacer(Modifier.height(6.dp))
             Text(
-                "自建 Bark 服务端域名。实际收 FCM 推送需服务端支持 FCM 转发。",
+                "自建 bark-server 地址，可带 http:// 或 https://。收 FCM 推送需服务端支持 device_type=android。",
                 fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 input, { input = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("bark.example.com", color = c.greyBase) },
+                placeholder = { Text("https://bark.example.com", color = c.greyBase) },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = c.background, unfocusedContainerColor = c.background,
@@ -1006,16 +1147,108 @@ fun ServersPage(
                 Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(18.dp))
                     .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
                     .pressClickable(enabled = input.isNotBlank()) {
-                        val s = normalizeServer(input)
-                        if (s.isNotEmpty()) {
-                            onServersChange(if (s in servers) servers else servers + s, s)
+                        val host = normalizeServer(input)
+                        if (host.isNotEmpty()) {
+                            val existing = servers.firstOrNull { it.host == host }
+                            if (existing != null) onServersChange(servers, existing.id)
+                            else {
+                                val srv = ServerStore.newServer(input)
+                                onServersChange(servers + srv, srv.id)
+                                onRegister(srv, "") { err ->
+                                    Toast.makeText(ctx, err ?: "已注册到 ${srv.host}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                             input = ""
-                            Toast.makeText(ctx, "已切换到 $s", Toast.LENGTH_SHORT).show()
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("添加并切换", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text)
+                Text("添加并注册", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text)
+            }
+        }
+    }
+}
+
+@Composable
+fun IosInputDialog(
+    title: String, message: String?, value: String, placeholder: String,
+    onValueChange: (String) -> Unit, onDismiss: () -> Unit, onConfirm: () -> Unit
+) {
+    val c = LocalBark.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.card,
+        title = { Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text) },
+        text = {
+            Column {
+                if (message != null) {
+                    Text(message, fontSize = 13.sp, color = c.secondary)
+                    Spacer(Modifier.height(12.dp))
+                }
+                OutlinedTextField(
+                    value, onValueChange, singleLine = true,
+                    placeholder = { Text(placeholder, color = c.greyBase) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = c.background, unfocusedContainerColor = c.background,
+                        focusedBorderColor = c.border, unfocusedBorderColor = c.border,
+                        focusedTextColor = c.text, unfocusedTextColor = c.text
+                    )
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("确定", color = c.blueDarken1) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) } }
+    )
+}
+
+/** UISwitch look: 51×31 track, 27dp thumb, systemGreen when on. */
+@Composable
+fun IosSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val c = LocalBark.current
+    val offset by androidx.compose.animation.core.animateDpAsState(
+        if (checked) 22.dp else 2.dp, label = "switchThumb"
+    )
+    val track by androidx.compose.animation.animateColorAsState(
+        if (checked) c.switchGreen else c.dividerLight, label = "switchTrack"
+    )
+    Box(
+        Modifier.size(51.dp, 31.dp).clip(RoundedCornerShape(15.5.dp)).background(track)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { onCheckedChange(!checked) }
+    ) {
+        Box(
+            Modifier.padding(start = offset, top = 2.dp).size(27.dp)
+                .shadow(2.dp, CircleShape).clip(CircleShape).background(Color.White)
+        )
+    }
+}
+
+@Composable
+fun ChoiceRow(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    val c = LocalBark.current
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp)).background(c.codePanel).padding(2.dp)
+        ) {
+            options.forEach { o ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(7.dp))
+                        .background(if (o == selected) c.card else Color.Transparent)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() }, indication = null
+                        ) { onSelect(o) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(o, fontSize = 13.sp,
+                        fontWeight = if (o == selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = c.text)
+                }
             }
         }
     }
@@ -1027,38 +1260,40 @@ fun EncryptionPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { HistoryStore.prefs(ctx) }
     var enabled by remember { mutableStateOf(prefs.getBoolean("enc_enabled", false)) }
+    var algorithm by remember { mutableStateOf(prefs.getString("enc_algorithm", "AES128") ?: "AES128") }
+    var mode by remember { mutableStateOf(prefs.getString("enc_mode", "CBC") ?: "CBC") }
+    var padding by remember { mutableStateOf(prefs.getString("enc_padding", "pkcs7") ?: "pkcs7") }
     var key by remember { mutableStateOf(prefs.getString("enc_key", "") ?: "") }
     var iv by remember { mutableStateOf(prefs.getString("enc_iv", "") ?: "") }
+    val keyLen = encKeyLength(algorithm)
+    val ivLen = encIvLength(mode)
     SubPageScaffold("加密设置", onBack) {
         SettingsGroup {
             Row(
-                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 13.dp),
+                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     "启用加密推送", fontSize = 17.sp, fontWeight = FontWeight.Normal,
                     color = c.text, modifier = Modifier.weight(1f)
                 )
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = {
-                        enabled = it
-                        prefs.edit().putBoolean("enc_enabled", it).apply()
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = c.switchGreen,
-                        checkedThumbColor = Color.White,
-                        checkedBorderColor = c.switchGreen,
-                        uncheckedTrackColor = c.greyLighten5,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedBorderColor = c.border
-                    )
-                )
+                IosSwitch(enabled) {
+                    enabled = it
+                    prefs.edit().putBoolean("enc_enabled", it).apply()
+                }
+            }
+            GroupDivider()
+            ChoiceRow("算法", listOf("AES128", "AES192", "AES256"), algorithm) { algorithm = it }
+            GroupDivider()
+            ChoiceRow("模式", listOf("CBC", "ECB", "GCM"), mode) { mode = it }
+            if (mode != "GCM") {
+                GroupDivider()
+                ChoiceRow("Padding", listOf("pkcs7", "noPadding"), padding) { padding = it }
             }
             Text(
-                "与 Bark iOS 一致：AES 加密的 ciphertext 字段，支持 CBC/ECB/GCM，Key 需为 16/24/32 字符；IV 规则 CBC 16 字符、GCM 12 字符、ECB 不用 IV，推送里带的 iv 优先。",
+                "与 Bark iOS 一致：推送参数 ciphertext 为加密后的 JSON（Base64），推送里带 iv 时优先使用推送的 iv。",
                 fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
-                modifier = Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -1068,7 +1303,7 @@ fun EncryptionPage(onBack: () -> Unit) {
             OutlinedTextField(
                 key, { key = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("16/24/32 字符", color = c.greyBase) },
+                placeholder = { Text("请输入${keyLen}位Key", color = c.greyBase) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 shape = RoundedCornerShape(12.dp),
@@ -1078,31 +1313,37 @@ fun EncryptionPage(onBack: () -> Unit) {
                     focusedTextColor = c.text, unfocusedTextColor = c.text
                 )
             )
-            Spacer(Modifier.height(14.dp))
-            Text("IV（可选）", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text)
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                iv, { iv = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("CBC 16 / GCM 12 字符，ECB 留空", color = c.greyBase) },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = c.background, unfocusedContainerColor = c.background,
-                    focusedBorderColor = c.border, unfocusedBorderColor = c.border,
-                    focusedTextColor = c.text, unfocusedTextColor = c.text
+            if (ivLen > 0) {
+                Spacer(Modifier.height(14.dp))
+                Text("IV", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    iv, { iv = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("请输入${ivLen}位Iv（推送里带 iv 时可留空）", color = c.greyBase) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = c.background, unfocusedContainerColor = c.background,
+                        focusedBorderColor = c.border, unfocusedBorderColor = c.border,
+                        focusedTextColor = c.text, unfocusedTextColor = c.text
+                    )
                 )
-            )
+            }
             Spacer(Modifier.height(14.dp))
             Box(
                 Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(18.dp))
                     .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
                     .pressClickable {
-                        if (key.length !in listOf(0, 16, 24, 32)) {
-                            Toast.makeText(ctx, "Key 长度需为 16/24/32 字符", Toast.LENGTH_SHORT).show()
-                        } else if (iv.isNotEmpty() && iv.length !in listOf(12, 16)) {
-                            Toast.makeText(ctx, "IV 长度需为 12（GCM）或 16（CBC）字符", Toast.LENGTH_SHORT).show()
+                        if (key.length != keyLen) {
+                            Toast.makeText(ctx, "请输入${keyLen}位Key", Toast.LENGTH_SHORT).show()
+                        } else if (ivLen > 0 && iv.isNotEmpty() && iv.length != ivLen) {
+                            Toast.makeText(ctx, "请输入${ivLen}位Iv", Toast.LENGTH_SHORT).show()
                         } else {
-                            prefs.edit().putString("enc_key", key).putString("enc_iv", iv).apply()
+                            prefs.edit().putString("enc_key", key)
+                                .putString("enc_iv", if (ivLen > 0) iv else "")
+                                .putString("enc_algorithm", algorithm)
+                                .putString("enc_mode", mode)
+                                .putString("enc_padding", padding).apply()
                             Toast.makeText(ctx, "已保存", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -1112,6 +1353,15 @@ fun EncryptionPage(onBack: () -> Unit) {
             }
         }
     }
+}
+
+fun encKeyLength(algorithm: String) = when (algorithm.uppercase()) {
+    "AES192" -> 24; "AES256" -> 32; else -> 16
+}
+
+/** iOS AESCryptoModel.iv: CBC 16, GCM 12, ECB none. */
+fun encIvLength(mode: String) = when (mode.uppercase()) {
+    "CBC" -> 16; "GCM" -> 12; else -> 0
 }
 
 @Composable
@@ -1189,7 +1439,7 @@ fun RingtonePage(onBack: () -> Unit) {
                         .pressClickable(pressedAlpha = 0.64f) {
                             applyMode(value); preview(value)
                         }
-                        .padding(horizontal = 13.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -1206,7 +1456,7 @@ fun RingtonePage(onBack: () -> Unit) {
                     .pressClickable(pressedAlpha = 0.64f) {
                         fileLauncher.launch(arrayOf("audio/*"))
                     }
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
@@ -1227,7 +1477,7 @@ fun RingtonePage(onBack: () -> Unit) {
         Text(
             "点击选项即切换并试听。切换铃声会重建通知渠道；若系统仍用旧声音，请在系统设置里检查 Bark 通知渠道。",
             fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
-            modifier = Modifier.padding(horizontal = 13.dp)
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
     }
 }
