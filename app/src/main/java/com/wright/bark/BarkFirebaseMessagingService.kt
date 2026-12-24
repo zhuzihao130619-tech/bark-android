@@ -40,41 +40,60 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(msg: RemoteMessage) {
-        var d: Map<String, String> = msg.data
+        // Bark server lowercases extension parameter names; normalize all keys.
+        var d: Map<String, String> = msg.data.mapKeys { it.key.lowercase() }
         // Bark encrypted push: data.ciphertext = base64(AES-CBC(JSON)) when enabled.
         val ciphertext = d["ciphertext"]
         if (!ciphertext.isNullOrBlank()) {
-            decrypt(ciphertext)?.let { plain ->
+            decrypt(ciphertext, d["iv"], d["encryption"] ?: d["encryptionmode"] ?: d["mode"])?.let { plain ->
                 try {
                     val o = JSONObject(plain)
                     val merged = d.toMutableMap()
-                    o.keys().forEach { k -> merged[k] = o.optString(k) }
+                    o.keys().forEach { k -> merged[k.lowercase()] = o.optString(k) }
                     d = merged
                 } catch (_: Exception) { /* keep raw payload */ }
             }
         }
         val title = d["title"] ?: msg.notification?.title ?: "Bark"
         val subtitle = d["subtitle"] ?: ""
-        val body = d["body"] ?: msg.notification?.body ?: ""
+        val markdown = d["markdown"] ?: ""
+        val msgType = when {
+            markdown.isNotBlank() -> "markdown"
+            (d["type"] ?: "").trim().lowercase() == "markdown" -> "markdown"
+            else -> (d["type"] ?: "").trim().lowercase()
+        }
+        val body = markdown.ifBlank { d["body"] ?: msg.notification?.body ?: "" }
         val url = d["url"] ?: ""
         val group = d["group"] ?: ""
         val icon = d["icon"] ?: ""
         val image = d["image"] ?: ""
         val level = (d["level"] ?: "active").trim().lowercase()
         val copy = d["copy"] ?: ""
-        val autoCopy = truthy(d["autoCopy"]) || truthy(d["automaticallyCopy"])
+        val autoCopy = truthy(d["autocopy"]) || truthy(d["automaticallycopy"])
         val badge = d["badge"]?.trim()?.toIntOrNull()
-        val sound = (d["soundUrl"]?.takeIf { it.isNotBlank() } ?: d["sound"] ?: "").trim()
+        val sound = (d["soundurl"]?.takeIf { it.isNotBlank() } ?: d["sound"] ?: "").trim()
         val call = truthy(d["call"])
         val ttlSeconds = d["ttl"]?.trim()?.toLongOrNull()?.takeIf { it > 0 }
         val pushId = (d["id"] ?: "").trim()
         val prefs = HistoryStore.prefs(this)
-        val isArchive = when (d["isArchive"]?.trim()?.lowercase()) {
+        val isArchive = when (d["isarchive"]?.trim()?.lowercase()) {
             "1", "true" -> true
             "0", "false" -> false
             else -> null
         } ?: prefs.getBoolean("archive_by_default", true)
-        if (isArchive) HistoryStore.add(this, title, subtitle, body, url, group, icon, ttlSeconds, pushId)
+        // delete=1: silently remove the notification + its history entry, show nothing.
+        if (truthy(d["delete"])) {
+            val nmDel = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (pushId.isNotBlank()) {
+                nmDel.cancel(pushId, pushId.hashCode().let { if (it == 0) 1 else it })
+                HistoryStore.deleteByPushId(this, pushId)
+            } else {
+                nmDel.cancelAll()
+                HistoryStore.clear(this)
+            }
+            return
+        }
+        if (isArchive) HistoryStore.add(this, title, subtitle, body, url, group, icon, ttlSeconds, pushId, msgType)
         HistoryStore.pruneExpired(this)
 
         // autoCopy: Android 10+ may block clipboard writes from the background;
@@ -117,7 +136,7 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
         val text = if (subtitle.isNotBlank() && body.isNotBlank()) body
             else listOf(subtitle, body).filter { it.isNotBlank() }.joinToString("\n")
         val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_bark)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
@@ -159,7 +178,7 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
         }
         // Ringtone preference only applies to the default active channel path;
         // explicit level/sound channels carry their own sound.
-        if (channelId == "bark_default") {
+        if (channelId.startsWith("bark_active") || channelId == "bark_default") {
             when (prefs.getString("ringtone_mode", "default")) {
                 "silent" -> builder.setSilent(true)
                 "file" -> prefs.getString("ringtone_uri", "")?.takeIf { it.isNotBlank() }
@@ -174,8 +193,22 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
             n.flags = n.flags or Notification.FLAG_INSISTENT
         }
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (pushId.isNotBlank()) nm.notify("bark_$pushId", notifId, n)
+        if (pushId.isNotBlank()) nm.notify(pushId, notifId, n)
         else nm.notify(notifId, n)
+        // Group summary so grouped pushes bundle correctly on all OEMs.
+        if (group.isNotBlank() && level != "passive") {
+            val summary = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_stat_bark)
+                .setContentTitle(group)
+                .setContentText(title)
+                .setStyle(NotificationCompat.InboxStyle().addLine(title).setSummaryText(group))
+                .setGroup(group)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify("bark_group_$group", group.hashCode().let { if (it == 0) 2 else it }, summary)
+        }
     }
 
     private fun truthy(v: String?): Boolean =
@@ -282,12 +315,21 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
                 val uri = resolveSound(sound)
                 ChannelSpec(
                     "bark_sound_" + (uri?.toString()?.hashCode() ?: 0),
-                    "Bark 自定义铃声推送", NotificationManager.IMPORTANCE_HIGH, uri, false, true
+                    "Bark 自定义铃声推送", NotificationManager.IMPORTANCE_DEFAULT, uri, false, true
                 )
             }
             else -> {
-                ensureDefaultChannel(nm)
-                return "bark_default"
+                // active -> IMPORTANCE_DEFAULT (Hark mapping); sound follows ringtone pref.
+                val uri = when (prefs.getString("ringtone_mode", "default")) {
+                    "silent" -> null
+                    "file" -> prefs.getString("ringtone_uri", "")?.takeIf { it.isNotBlank() }
+                        ?.let { Uri.parse(it) }
+                    else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                }
+                ChannelSpec(
+                    "bark_active_" + (uri?.toString()?.hashCode() ?: 0),
+                    "Bark 推送", NotificationManager.IMPORTANCE_DEFAULT, uri, false, true
+                )
             }
         }
 
@@ -337,20 +379,41 @@ class BarkFirebaseMessagingService : FirebaseMessagingService() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun decrypt(ciphertextB64: String): String? {
+    private fun decrypt(ciphertextB64: String, pushIv: String?, modeOverride: String?): String? {
         val prefs = HistoryStore.prefs(this)
         if (!prefs.getBoolean("enc_enabled", false)) return null
         val key = prefs.getString("enc_key", "") ?: ""
         if (key.length !in listOf(16, 24, 32)) return null
-        val iv = (prefs.getString("enc_iv", "") ?: "").ifBlank { key.take(16) }
-        if (iv.length != 16) return null
+        val mode = (modeOverride?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("enc_mode", "CBC") ?: "CBC").uppercase()
+        // Push-provided iv wins; no key-prefix fallback (removed per Hark review).
+        val iv = pushIv?.takeIf { it.isNotBlank() } ?: prefs.getString("enc_iv", "") ?: ""
         return try {
-            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
-                IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
-            )
+            val cipher = when {
+                mode.contains("ECB") -> Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
+                    init(Cipher.DECRYPT_MODE, SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"))
+                }
+                mode.contains("GCM") -> {
+                    if (iv.length != 12) return null
+                    Cipher.getInstance("AES/GCM/NoPadding").apply {
+                        init(
+                            Cipher.DECRYPT_MODE,
+                            SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+                            javax.crypto.spec.GCMParameterSpec(128, iv.toByteArray(Charsets.UTF_8))
+                        )
+                    }
+                }
+                else -> {
+                    if (iv.length != 16) return null
+                    Cipher.getInstance("AES/CBC/PKCS5Padding").apply {
+                        init(
+                            Cipher.DECRYPT_MODE,
+                            SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+                            IvParameterSpec(iv.toByteArray(Charsets.UTF_8))
+                        )
+                    }
+                }
+            }
             String(cipher.doFinal(Base64.decode(ciphertextB64, Base64.DEFAULT)), Charsets.UTF_8)
         } catch (_: Exception) { null }
     }

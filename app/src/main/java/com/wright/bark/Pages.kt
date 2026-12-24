@@ -72,7 +72,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -541,8 +547,12 @@ fun MessageCard(
                 Text(item.subtitle, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.text)
                 Spacer(Modifier.height(6.dp))
             }
-            if (item.body.isNotBlank())
-                Text(item.body, fontSize = 14.sp, fontWeight = FontWeight.Normal, color = c.text)
+            if (item.body.isNotBlank()) {
+                if (item.type == "markdown")
+                    Text(markdownAnnotated(item.body), fontSize = 14.sp, fontWeight = FontWeight.Normal, color = c.text)
+                else
+                    Text(item.body, fontSize = 14.sp, fontWeight = FontWeight.Normal, color = c.text)
+            }
             if (item.url.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -569,6 +579,66 @@ fun MessageCard(
         if (overlayAlpha > 0f) {
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = overlayAlpha)))
         }
+    }
+}
+
+/** Basic Markdown rendering for history cards: headings, bold, italic, code, links, lists. */
+fun markdownAnnotated(md: String): AnnotatedString = buildAnnotatedString {
+    val lines = md.lines()
+    lines.forEachIndexed { idx, raw ->
+        var line = raw
+        var heading = false
+        when {
+            line.startsWith("### ") -> { line = line.drop(4); heading = true }
+            line.startsWith("## ") -> { line = line.drop(3); heading = true }
+            line.startsWith("# ") -> { line = line.drop(2); heading = true }
+            line.startsWith("- ") || line.startsWith("* ") -> line = "• " + line.drop(2)
+        }
+        val render: () -> Unit = {
+            var i = 0
+            while (i < line.length) {
+                when {
+                    line.startsWith("**", i) -> {
+                        val end = line.indexOf("**", i + 2)
+                        if (end > i) {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                append(line.substring(i + 2, end))
+                            }
+                            i = end + 2
+                        } else { append(line[i]); i++ }
+                    }
+                    line[i] == '`' -> {
+                        val end = line.indexOf('`', i + 1)
+                        if (end > i) {
+                            withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                                append(line.substring(i + 1, end))
+                            }
+                            i = end + 1
+                        } else { append(line[i]); i++ }
+                    }
+                    line[i] == '[' -> {
+                        val close = line.indexOf("](", i)
+                        val end = if (close > i) line.indexOf(')', close + 2) else -1
+                        if (close > i && end > close) {
+                            append(line.substring(i + 1, close))
+                            i = end + 1
+                        } else { append(line[i]); i++ }
+                    }
+                    line[i] == '*' || line[i] == '_' -> {
+                        val end = line.indexOf(line[i], i + 1)
+                        if (end > i + 1) {
+                            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                                append(line.substring(i + 1, end))
+                            }
+                            i = end + 1
+                        } else { append(line[i]); i++ }
+                    }
+                    else -> { append(line[i]); i++ }
+                }
+            }
+        }
+        if (heading) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { render() } else render()
+        if (idx < lines.lastIndex) append("\n")
     }
 }
 
@@ -986,7 +1056,7 @@ fun EncryptionPage(onBack: () -> Unit) {
                 )
             }
             Text(
-                "与 Bark iOS 一致：AES-CBC 加密的 ciphertext 字段，Key 需为 16/24/32 字符，IV 为 16 字符（留空则用 Key 前 16 位）。",
+                "与 Bark iOS 一致：AES 加密的 ciphertext 字段，支持 CBC/ECB/GCM，Key 需为 16/24/32 字符；IV 规则 CBC 16 字符、GCM 12 字符、ECB 不用 IV，推送里带的 iv 优先。",
                 fontSize = 12.sp, fontWeight = FontWeight.Normal, color = c.secondary,
                 modifier = Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp)
             )
@@ -1014,7 +1084,7 @@ fun EncryptionPage(onBack: () -> Unit) {
             OutlinedTextField(
                 iv, { iv = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("16 字符，留空用 Key 前 16 位", color = c.greyBase) },
+                placeholder = { Text("CBC 16 / GCM 12 字符，ECB 留空", color = c.greyBase) },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = c.background, unfocusedContainerColor = c.background,
@@ -1029,8 +1099,8 @@ fun EncryptionPage(onBack: () -> Unit) {
                     .pressClickable {
                         if (key.length !in listOf(0, 16, 24, 32)) {
                             Toast.makeText(ctx, "Key 长度需为 16/24/32 字符", Toast.LENGTH_SHORT).show()
-                        } else if (iv.isNotEmpty() && iv.length != 16) {
-                            Toast.makeText(ctx, "IV 长度需为 16 字符", Toast.LENGTH_SHORT).show()
+                        } else if (iv.isNotEmpty() && iv.length !in listOf(12, 16)) {
+                            Toast.makeText(ctx, "IV 长度需为 12（GCM）或 16（CBC）字符", Toast.LENGTH_SHORT).show()
                         } else {
                             prefs.edit().putString("enc_key", key).putString("enc_iv", iv).apply()
                             Toast.makeText(ctx, "已保存", Toast.LENGTH_SHORT).show()

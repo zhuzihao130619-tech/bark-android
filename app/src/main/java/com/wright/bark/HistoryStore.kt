@@ -9,19 +9,22 @@ import org.json.JSONObject
 
 data class MessageItem(
     val id: Long, val title: String, val subtitle: String, val body: String,
-    val url: String, val group: String, val icon: String, val time: Long, val pinned: Boolean
+    val url: String, val group: String, val icon: String, val time: Long, val pinned: Boolean,
+    val type: String = ""
 )
 
 /** SQLite persistence (prompt allows SQLite instead of Room); migrates legacy SharedPreferences JSON once. */
 object HistoryStore {
-    private class Helper(c: Context) : SQLiteOpenHelper(c, "bark.db", null, 2) {
+    private class Helper(c: Context) : SQLiteOpenHelper(c, "bark.db", null, 3) {
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,subtitle TEXT,body TEXT,url TEXT,grp TEXT,icon TEXT,time INTEGER,pinned INTEGER DEFAULT 0,expires INTEGER DEFAULT 0,push_id TEXT DEFAULT '')")
+            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,subtitle TEXT,body TEXT,url TEXT,grp TEXT,icon TEXT,time INTEGER,pinned INTEGER DEFAULT 0,expires INTEGER DEFAULT 0,push_id TEXT DEFAULT '',msg_type TEXT DEFAULT '')")
         }
         override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
             // v2: Bark ttl (expires) + id (push_id) support.
             try { db.execSQL("ALTER TABLE messages ADD COLUMN expires INTEGER DEFAULT 0") } catch (_: Exception) {}
             try { db.execSQL("ALTER TABLE messages ADD COLUMN push_id TEXT DEFAULT ''") } catch (_: Exception) {}
+            // v3: Bark markdown type.
+            try { db.execSQL("ALTER TABLE messages ADD COLUMN msg_type TEXT DEFAULT ''") } catch (_: Exception) {}
         }
     }
     private var helper: Helper? = null
@@ -49,7 +52,7 @@ object HistoryStore {
     }
     @Synchronized fun add(
         c: Context, title: String, subtitle: String, body: String, url: String,
-        group: String, icon: String, ttlSeconds: Long? = null, pushId: String = ""
+        group: String, icon: String, ttlSeconds: Long? = null, pushId: String = "", msgType: String = ""
     ) {
         val d = db(c)
         // Same Bark id updates the previous history entry instead of stacking.
@@ -59,7 +62,7 @@ object HistoryStore {
             put("title", title); put("subtitle", subtitle); put("body", body); put("url", url)
             put("grp", group); put("icon", icon); put("time", now); put("pinned", 0)
             put("expires", if (ttlSeconds != null && ttlSeconds > 0) now + ttlSeconds * 1000 else 0)
-            put("push_id", pushId)
+            put("push_id", pushId); put("msg_type", msgType)
         })
         pruneExpiredLocked(d)
     }
@@ -73,14 +76,17 @@ object HistoryStore {
     @Synchronized fun list(c: Context): List<MessageItem> {
         pruneExpiredLocked(db(c))
         val out = mutableListOf<MessageItem>()
-        db(c).rawQuery("SELECT id,title,subtitle,body,url,grp,icon,time,pinned FROM messages ORDER BY pinned DESC,time DESC LIMIT 500", null).use { cur ->
+        db(c).rawQuery("SELECT id,title,subtitle,body,url,grp,icon,time,pinned,msg_type FROM messages ORDER BY pinned DESC,time DESC LIMIT 500", null).use { cur ->
             while (cur.moveToNext()) out += MessageItem(cur.getLong(0), cur.getString(1) ?: "", cur.getString(2) ?: "",
                 cur.getString(3) ?: "", cur.getString(4) ?: "", cur.getString(5) ?: "", cur.getString(6) ?: "",
-                cur.getLong(7), cur.getInt(8) == 1)
+                cur.getLong(7), cur.getInt(8) == 1, cur.getString(9) ?: "")
         }
         return out
     }
     @Synchronized fun delete(c: Context, id: Long) { db(c).delete("messages", "id=?", arrayOf(id.toString())) }
+    @Synchronized fun deleteByPushId(c: Context, pushId: String) {
+        try { db(c).delete("messages", "push_id=?", arrayOf(pushId)) } catch (_: Exception) {}
+    }
     @Synchronized fun setPinned(c: Context, id: Long, pinned: Boolean) {
         db(c).update("messages", ContentValues().apply { put("pinned", if (pinned) 1 else 0) }, "id=?", arrayOf(id.toString()))
     }
@@ -96,7 +102,7 @@ object HistoryStore {
             arr.put(JSONObject().apply {
                 put("title", m.title); put("subtitle", m.subtitle); put("body", m.body)
                 put("url", m.url); put("group", m.group); put("icon", m.icon)
-                put("time", m.time); put("pinned", m.pinned)
+                put("time", m.time); put("pinned", m.pinned); put("type", m.type)
             })
         }
         return arr.toString(2)
@@ -116,6 +122,7 @@ object HistoryStore {
                     put("grp", o.optString("group")); put("icon", o.optString("icon"))
                     put("time", o.optLong("time", System.currentTimeMillis()))
                     put("pinned", if (o.optBoolean("pinned", false)) 1 else 0)
+                    put("msg_type", o.optString("type"))
                 })
                 n++
             }
