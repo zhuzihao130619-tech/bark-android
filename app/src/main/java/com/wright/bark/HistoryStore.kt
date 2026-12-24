@@ -14,11 +14,15 @@ data class MessageItem(
 
 /** SQLite persistence (prompt allows SQLite instead of Room); migrates legacy SharedPreferences JSON once. */
 object HistoryStore {
-    private class Helper(c: Context) : SQLiteOpenHelper(c, "bark.db", null, 1) {
+    private class Helper(c: Context) : SQLiteOpenHelper(c, "bark.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,subtitle TEXT,body TEXT,url TEXT,grp TEXT,icon TEXT,time INTEGER,pinned INTEGER DEFAULT 0)")
+            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,subtitle TEXT,body TEXT,url TEXT,grp TEXT,icon TEXT,time INTEGER,pinned INTEGER DEFAULT 0,expires INTEGER DEFAULT 0,push_id TEXT DEFAULT '')")
         }
-        override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
+            // v2: Bark ttl (expires) + id (push_id) support.
+            try { db.execSQL("ALTER TABLE messages ADD COLUMN expires INTEGER DEFAULT 0") } catch (_: Exception) {}
+            try { db.execSQL("ALTER TABLE messages ADD COLUMN push_id TEXT DEFAULT ''") } catch (_: Exception) {}
+        }
     }
     private var helper: Helper? = null
     @Synchronized private fun db(c: Context): SQLiteDatabase {
@@ -43,13 +47,31 @@ object HistoryStore {
         } catch (_: Exception) {}
         p.edit().putBoolean("migrated_sqlite", true).apply()
     }
-    @Synchronized fun add(c: Context, title: String, subtitle: String, body: String, url: String, group: String, icon: String) {
-        db(c).insert("messages", null, ContentValues().apply {
+    @Synchronized fun add(
+        c: Context, title: String, subtitle: String, body: String, url: String,
+        group: String, icon: String, ttlSeconds: Long? = null, pushId: String = ""
+    ) {
+        val d = db(c)
+        // Same Bark id updates the previous history entry instead of stacking.
+        if (pushId.isNotBlank()) d.delete("messages", "push_id=?", arrayOf(pushId))
+        val now = System.currentTimeMillis()
+        d.insert("messages", null, ContentValues().apply {
             put("title", title); put("subtitle", subtitle); put("body", body); put("url", url)
-            put("grp", group); put("icon", icon); put("time", System.currentTimeMillis()); put("pinned", 0)
+            put("grp", group); put("icon", icon); put("time", now); put("pinned", 0)
+            put("expires", if (ttlSeconds != null && ttlSeconds > 0) now + ttlSeconds * 1000 else 0)
+            put("push_id", pushId)
         })
+        pruneExpiredLocked(d)
+    }
+    /** Delete history entries whose Bark ttl has passed. */
+    @Synchronized fun pruneExpired(c: Context) { pruneExpiredLocked(db(c)) }
+    private fun pruneExpiredLocked(d: SQLiteDatabase) {
+        try {
+            d.delete("messages", "expires>0 AND expires<?", arrayOf(System.currentTimeMillis().toString()))
+        } catch (_: Exception) { /* pre-v2 table without expires column */ }
     }
     @Synchronized fun list(c: Context): List<MessageItem> {
+        pruneExpiredLocked(db(c))
         val out = mutableListOf<MessageItem>()
         db(c).rawQuery("SELECT id,title,subtitle,body,url,grp,icon,time,pinned FROM messages ORDER BY pinned DESC,time DESC LIMIT 500", null).use { cur ->
             while (cur.moveToNext()) out += MessageItem(cur.getLong(0), cur.getString(1) ?: "", cur.getString(2) ?: "",
