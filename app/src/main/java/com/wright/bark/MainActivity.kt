@@ -34,6 +34,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -284,7 +287,9 @@ fun BarkApp(openHistory: State<Boolean>) {
         if (token.isNotEmpty() && current.key.isEmpty() && !registering) registerServer(current)
     }
 
+    val hazeState = remember { dev.chrisbanes.haze.HazeState() }
     Box(Modifier.fillMaxSize().background(c.background)) {
+        Box(Modifier.fillMaxSize().background(c.background).hazeSource(hazeState)) {
         when (tab) {
             0 -> HomePage(
                 token = token, tokenError = tokenError, fetching = fetching, retry = ::fetchToken,
@@ -297,50 +302,77 @@ fun BarkApp(openHistory: State<Boolean>) {
             1 -> HistoryPage(scrollSignal)
             else -> SettingsPage(token, tokenError, fetching, ::fetchToken, scrollSignal)
         }
-        FloatingTabBar(tab, ::selectTab, Modifier.align(Alignment.BottomCenter))
+        }
+        FloatingTabBar(tab, ::selectTab, Modifier.align(Alignment.BottomCenter), hazeState)
     }
 }
 
 @Composable
-fun FloatingTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun FloatingTabBar(
+    tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier,
+    hazeState: dev.chrisbanes.haze.HazeState? = null
+) {
     val c = LocalBark.current
     val items = listOf(
         "服务器" to R.drawable.ic_tab_service,
         "历史消息" to null,
         "设置" to R.drawable.ic_tab_settings
     )
-    Row(
+    // Selection pill slides between tabs like the iOS 26 floating tab bar.
+    val slot by androidx.compose.animation.core.animateFloatAsState(
+        tab.toFloat(),
+        androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 420f),
+        label = "tabPill"
+    )
+    val shape = RoundedCornerShape(31.dp)
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding()
             .padding(horizontal = 20.dp).padding(bottom = 8.dp)
             .height(62.dp)
-            .clip(RoundedCornerShape(31.dp))
-            .background(c.card)
-            .border(0.5.dp, c.border, RoundedCornerShape(31.dp))
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(shape)
+            .then(
+                if (hazeState != null) Modifier.hazeEffect(
+                    hazeState,
+                    dev.chrisbanes.haze.HazeStyle(
+                        backgroundColor = c.background,
+                        tint = dev.chrisbanes.haze.HazeTint(c.card.copy(alpha = 0.62f)),
+                        blurRadius = 22.dp,
+                        noiseFactor = 0f
+                    )
+                ) else Modifier.background(c.card)
+            )
+            .border(0.5.dp, c.border, shape)
+            .padding(4.dp)
     ) {
-        items.forEachIndexed { i, (label, res) ->
-            val selected = tab == i
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.width(88.dp).fillMaxHeight()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(if (selected) c.tabSelectedBg else Color.Transparent)
-                    .pressClickable(pressedAlpha = 0.64f) { onTab(i) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                val tint = if (selected) c.text else c.greyBase
-                if (res != null) Image(
-                    painterResource(res), label, Modifier.size(23.dp),
-                    colorFilter = ColorFilter.tint(tint)
-                ) else ResIcon(R.drawable.ic_history, label, Modifier.size(23.dp), tint)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    label, fontSize = 10.sp, color = tint,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
-                )
-            }
+        val slotW = maxWidth / items.size
+        val pillW = minOf(88.dp, slotW)
+        Box(
+            Modifier.offset(x = slotW * slot + (slotW - pillW) / 2).width(pillW).fillMaxHeight()
+                .clip(RoundedCornerShape(26.dp)).background(c.tabSelectedBg)
+        )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { i, (label, res) ->
+                val selected = tab == i
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.width(pillW).fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .pressClickable(pressedAlpha = 0.64f) { onTab(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        val tint = if (selected) c.text else c.tabUnselected
+                        if (res != null) Image(
+                            painterResource(res), label, Modifier.size(23.dp),
+                            colorFilter = ColorFilter.tint(tint)
+                        ) else ResIcon(R.drawable.ic_history, label, Modifier.size(23.dp), tint)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            label, fontSize = 10.sp, color = tint,
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
+                }
             }
         }
     }
@@ -472,14 +504,6 @@ fun HomePage(
     val scrollState = rememberScrollState()
     LaunchedEffect(scrollSignal) { if (scrollSignal > 0) scrollState.animateScrollTo(0) }
 
-    if (subPage != null) {
-        when (subPage) {
-            "servers" -> ServersPage(servers, current.id, onServersChange, onRegister) { subPage = null }
-            "encryption" -> EncryptionPage { subPage = null }
-            else -> RingtonePage { subPage = null }
-        }
-        return
-    }
 
     val base = current.base
     val key = current.key
@@ -505,272 +529,277 @@ fun HomePage(
         )
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(scrollState)
-            .statusBarsPadding().padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).background(c.card)
-                    .border(0.5.dp, c.border, CircleShape)
-                    .pressClickable { showAddServer = true },
-                contentAlignment = Alignment.Center
-            ) { ResIcon(R.drawable.ic_add, "添加服务器", Modifier.size(22.dp), c.text) }
-        }
-        Text(
-            current.displayName, fontSize = 34.sp,
-            fontWeight = FontWeight.Bold, color = c.text
-        )
-
-        // Permission card
-        CardBox {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape)
-                        .background(if (granted) c.greenBg else c.orangeBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ResIcon(
-                        R.drawable.ic_bell, null, Modifier.size(20.dp),
-                        if (granted) c.green else c.orange
-                    )
-                    // Badge dot at the bell's top-right.
-                    Box(
-                        Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp)
-                            .size(8.dp).clip(CircleShape).background(c.green)
-                            .border(1.5.dp, c.card, CircleShape)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (granted) "通知权限已开启" else "通知权限未开启",
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text
-                    )
-                    Text(
-                        if (granted) "现在可以正常接收消息推送" else "开启后才能正常接收消息推送",
-                        fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary
-                    )
-                }
-                if (!granted) {
-                    Box(
-                        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(c.orangeBg)
-                            .pressClickable {
-                                if (Build.VERSION.SDK_INT >= 33)
-                                    launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                else ctx.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                                )
-                            }.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text("去设置", fontSize = 15.sp, color = c.orange) }
-                }
-            }
-        }
-
-        // Example card — code panel shows the truncated key only; copy/test use the full token.
-        CardBox {
-            Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-            Spacer(Modifier.height(14.dp))
+    IosPushHost(
+        page = subPage,
+        onPopped = { subPage = null },
+        base = {
+    Box(Modifier.fillMaxSize()) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
-                    .pressClickable(
-                        enabled = tokenError.isNotEmpty() || (token.isNotEmpty() && key.isEmpty() && !registering),
-                        disabledAlpha = 1f
-                    ) { if (tokenError.isNotEmpty() || token.isEmpty()) retry() else onRegister(current, "") { } }
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
+                Modifier.fillMaxSize().iosBounce().verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "bash", fontSize = 10.sp, fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace, color = c.secondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    listOf("GET", "POST", "JSON").forEach { m ->
-                        Text(
-                            m, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                            fontWeight = if (mode == m) FontWeight.Bold else FontWeight.Normal,
-                            color = if (mode == m) c.text else c.greyBase,
-                            modifier = Modifier
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    if (mode != m) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        mode = m
-                                    }
-                                }
-                                .padding(start = 14.dp)
-                        )
-                    }
+                Column {
+                    IosNavBarSpacer()
+                    IosLargeTitle(current.displayName)
                 }
-                Spacer(Modifier.height(6.dp))
-                if (tokenError.isNotEmpty()) {
-                    Text(tokenError, fontSize = 13.sp, color = Color(0xFFCF222E), fontWeight = FontWeight.Normal)
-                } else if (token.isEmpty()) {
-                    Text(
-                        if (fetching) "正在获取 FCM Token…" else "尚未获取 FCM Token，点此重试",
-                        fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.secondary,
-                        modifier = Modifier.pressClickable { retry() }
-                    )
-                } else if (key.isEmpty()) {
-                    Text(
-                        when {
-                            registering -> "正在向 ${current.host} 注册设备…"
-                            registerError.isNotEmpty() -> "$registerError，点此重试"
-                            else -> "设备尚未注册到该服务器，点此注册"
-                        },
-                        fontSize = 13.sp,
-                        color = if (registerError.isNotEmpty() && !registering) Color(0xFFCF222E) else c.secondary
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = mode,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "exampleMode"
-                    ) { m ->
-                        Text(
-                            highlightedCommand(displayCommand(m, base, displayKey)),
-                            fontSize = 12.sp, fontWeight = FontWeight.Normal,
-                            fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp,
-                            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                var menu by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
-                        .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp)),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "复制", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text,
-                        modifier = Modifier.weight(1f)
-                            .pressClickable(enabled = key.isNotEmpty(), pressedAlpha = 0.50f) {
-                                copyText(ctx, "command", exampleCommand(mode, base, key))
-                            }
-                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp)
-                    )
-                    Box(Modifier.width(1.dp).height(24.dp).background(c.divider))
-                    Box(
-                        Modifier.width(42.dp).fillMaxHeight()
-                            .pressClickable(enabled = key.isNotEmpty()) { menu = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painterResource(R.drawable.ic_chevron_down), "更多复制选项",
-                            Modifier.size(18.dp), colorFilter = ColorFilter.tint(c.text)
-                        )
-                        DropdownMenu(menu, { menu = false }) {
-                            // Same items as iOS HomeViewController.copy menu.
-                            DropdownMenuItem(
-                                text = { Text("复制地址和Key") },
-                                onClick = { menu = false; copyText(ctx, "url", current.addressWithKey) })
-                            DropdownMenuItem(
-                                text = { Text("复制Key") },
-                                onClick = { menu = false; copyText(ctx, "key", key) })
+
+                // Permission card
+                CardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape)
+                                .background(if (granted) c.greenBg else c.orangeBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ResIcon(
+                                R.drawable.ic_bell, null, Modifier.size(20.dp),
+                                if (granted) c.green else c.orange
+                            )
+                            // Badge dot at the bell's top-right.
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp)
+                                    .size(8.dp).clip(CircleShape).background(c.green)
+                                    .border(1.5.dp, c.card, CircleShape)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (granted) "通知权限已开启" else "通知权限未开启",
+                                fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text
+                            )
+                            Text(
+                                if (granted) "现在可以正常接收消息推送" else "开启后才能正常接收消息推送",
+                                fontSize = 13.sp, fontWeight = FontWeight.Normal, color = c.secondary
+                            )
+                        }
+                        if (!granted) {
+                            Box(
+                                Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(c.orangeBg)
+                                    .pressClickable {
+                                        if (Build.VERSION.SDK_INT >= 33)
+                                            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        else ctx.startActivity(
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                        )
+                                    }.padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text("去设置", fontSize = 15.sp, color = c.orange) }
                         }
                     }
                 }
-                Row(
-                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
-                        .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
-                        .pressClickable(enabled = key.isNotEmpty()) {
-                            testResult = "正在发送…"
-                            val m = mode
-                            thread {
-                                val r = try {
-                                    val code: Int
-                                    val bodyText: String
-                                    sendExample(m, base, key).let { code = it.first; bodyText = it.second }
-                                    val msg = try { org.json.JSONObject(bodyText).optString("message") }
-                                        catch (_: Exception) { "" }.ifBlank { bodyText.take(120) }
-                                    val note = if (isOfficial)
-                                        "（注：api.day.app 仅支持 APNs，FCM 需自建服务端）" else ""
-                                    "服务器响应 $code：${redactToken(msg, token)}$note"
-                                } catch (e: Exception) { "发送失败：${redactToken(e.message ?: "", token)}" }
-                                Handler(Looper.getMainLooper()).post { testResult = r }
-                            }
-                        }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "发送测试", fontSize = 15.sp, fontWeight = FontWeight.Normal,
-                        color = c.text, modifier = Modifier.weight(1f)
-                    )
-                    ResIcon(R.drawable.ic_send, null, Modifier.size(18.dp), c.text)
-                }
-            }
-            if (testResult.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(testResult, fontSize = 13.sp, color = c.secondary)
-            }
-        }
 
-        // Settings entry card
-        CardBox {
-            val rows = listOf(
-                Triple("服务器列表", R.drawable.ic_dns, c.accentBlue to Color(0xFF2196F3)),
-                Triple("加密设置", R.drawable.ic_key, c.accentTeal to Color(0xFF0097A7)),
-                Triple("自定义铃声", R.drawable.ic_speaker, c.accentOrange to Color(0xFFEF7D1A))
-            )
-            val targets = listOf("servers", "encryption", "ringtone")
-            rows.forEachIndexed { i, (label, icon, colors) ->
-                Row(
-                    Modifier.fillMaxWidth().height(44.dp)
-                        .pressClickable(pressedAlpha = 0.64f) { subPage = targets[i] },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
-                        contentAlignment = Alignment.Center
+                // Example card — code panel shows the truncated key only; copy/test use the full token.
+                CardBox {
+                    Text("使用示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.codePanel)
+                            .pressClickable(
+                                enabled = tokenError.isNotEmpty() || (token.isNotEmpty() && key.isEmpty() && !registering),
+                                disabledAlpha = 1f
+                            ) { if (tokenError.isNotEmpty() || token.isEmpty()) retry() else onRegister(current, "") { } }
+                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp)
                     ) {
-                        ResIcon(
-                            icon, label,
-                            Modifier.size(18.dp).then(
-                                // Key icon stands vertical (bow up, shaft down).
-                                if (icon == R.drawable.ic_key)
-                                    Modifier.graphicsLayer { rotationZ = 90f } else Modifier
-                            ),
-                            colors.second
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "bash", fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace, color = c.secondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IosSegmented(listOf("GET", "POST", "JSON"), mode) { m ->
+                                if (mode != m) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    mode = m
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        if (tokenError.isNotEmpty()) {
+                            Text(tokenError, fontSize = 13.sp, color = Color(0xFFCF222E), fontWeight = FontWeight.Normal)
+                        } else if (token.isEmpty()) {
+                            Text(
+                                if (fetching) "正在获取 FCM Token…" else "尚未获取 FCM Token，点此重试",
+                                fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.secondary,
+                                modifier = Modifier.pressClickable { retry() }
+                            )
+                        } else if (key.isEmpty()) {
+                            Text(
+                                when {
+                                    registering -> "正在向 ${current.host} 注册设备…"
+                                    registerError.isNotEmpty() -> "$registerError，点此重试"
+                                    else -> "设备尚未注册到该服务器，点此注册"
+                                },
+                                fontSize = 13.sp,
+                                color = if (registerError.isNotEmpty() && !registering) Color(0xFFCF222E) else c.secondary
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = mode,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "exampleMode"
+                            ) { m ->
+                                Text(
+                                    highlightedCommand(displayCommand(m, base, displayKey)),
+                                    fontSize = 12.sp, fontWeight = FontWeight.Normal,
+                                    fontFamily = FontFamily.Monospace, color = c.text, lineHeight = 17.sp,
+                                    maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        label, fontSize = 17.sp, fontWeight = FontWeight.Normal,
-                        color = c.text, modifier = Modifier.weight(1f)
-                    )
-                    ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        var menu by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
+                                .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "复制", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.text,
+                                modifier = Modifier.weight(1f)
+                                    .pressClickable(enabled = key.isNotEmpty(), pressedAlpha = 0.50f) {
+                                        copyText(ctx, "command", exampleCommand(mode, base, key))
+                                    }
+                                    .padding(start = 14.dp, top = 12.dp, bottom = 12.dp)
+                            )
+                            Box(Modifier.width(1.dp).height(24.dp).background(c.divider))
+                            Box(
+                                Modifier.width(42.dp).fillMaxHeight()
+                                    .pressClickable(enabled = key.isNotEmpty()) { menu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painterResource(R.drawable.ic_chevron_down), "更多复制选项",
+                                    Modifier.size(18.dp), colorFilter = ColorFilter.tint(c.text)
+                                )
+                                DropdownMenu(menu, { menu = false }) {
+                                    // Same items as iOS HomeViewController.copy menu.
+                                    DropdownMenuItem(
+                                        text = { Text("复制地址和Key") },
+                                        onClick = { menu = false; copyText(ctx, "url", current.addressWithKey) })
+                                    DropdownMenuItem(
+                                        text = { Text("复制Key") },
+                                        onClick = { menu = false; copyText(ctx, "key", key) })
+                                }
+                            }
+                        }
+                        Row(
+                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
+                                .background(c.button).border(0.5.dp, c.border, RoundedCornerShape(18.dp))
+                                .pressClickable(enabled = key.isNotEmpty()) {
+                                    testResult = "正在发送…"
+                                    val m = mode
+                                    thread {
+                                        val r = try {
+                                            val code: Int
+                                            val bodyText: String
+                                            sendExample(m, base, key).let { code = it.first; bodyText = it.second }
+                                            val msg = try { org.json.JSONObject(bodyText).optString("message") }
+                                                catch (_: Exception) { "" }.ifBlank { bodyText.take(120) }
+                                            val note = if (isOfficial)
+                                                "（注：api.day.app 仅支持 APNs，FCM 需自建服务端）" else ""
+                                            "服务器响应 $code：${redactToken(msg, token)}$note"
+                                        } catch (e: Exception) { "发送失败：${redactToken(e.message ?: "", token)}" }
+                                        Handler(Looper.getMainLooper()).post { testResult = r }
+                                    }
+                                }.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "发送测试", fontSize = 15.sp, fontWeight = FontWeight.Normal,
+                                color = c.text, modifier = Modifier.weight(1f)
+                            )
+                            ResIcon(R.drawable.ic_send, null, Modifier.size(18.dp), c.text)
+                        }
+                    }
+                    if (testResult.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(testResult, fontSize = 13.sp, color = c.secondary)
+                    }
                 }
-                if (i < rows.lastIndex) {
-                    Spacer(Modifier.height(4.dp))
-                    Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.75.dp).background(c.divider))
-                    Spacer(Modifier.height(4.dp))
-                }
-            }
-        }
 
-        // Documents card
-        CardBox {
-            Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-            Spacer(Modifier.height(6.dp))
-            Text("查看推送参数和常见问题", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary)
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DocButton("推送参数", R.drawable.ic_book_outline, Modifier.weight(1f)) {
-                    openUrl(ctx, "https://bark.day.app/#/tutorial")
+                // Settings entry card
+                CardBox {
+                    val rows = listOf(
+                        Triple("服务器列表", R.drawable.ic_dns, c.accentBlue to Color(0xFF2196F3)),
+                        Triple("加密设置", R.drawable.ic_key, c.accentTeal to Color(0xFF0097A7)),
+                        Triple("自定义铃声", R.drawable.ic_speaker, c.accentOrange to Color(0xFFEF7D1A))
+                    )
+                    val targets = listOf("servers", "encryption", "ringtone")
+                    rows.forEachIndexed { i, (label, icon, colors) ->
+                        Row(
+                            Modifier.fillMaxWidth().height(44.dp)
+                                .pressClickable(pressedAlpha = 0.64f) { subPage = targets[i] },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(colors.first),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ResIcon(
+                                    icon, label,
+                                    Modifier.size(18.dp).then(
+                                        // Key icon stands vertical (bow up, shaft down).
+                                        if (icon == R.drawable.ic_key)
+                                            Modifier.graphicsLayer { rotationZ = 90f } else Modifier
+                                    ),
+                                    colors.second
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                label, fontSize = 17.sp, fontWeight = FontWeight.Normal,
+                                color = c.text, modifier = Modifier.weight(1f)
+                            )
+                            ResIcon(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), c.greyBase)
+                        }
+                        if (i < rows.lastIndex) {
+                            Spacer(Modifier.height(4.dp))
+                            Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(0.75.dp).background(c.divider))
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
                 }
-                DocButton("常见问题", R.drawable.ic_help_outline, Modifier.weight(1f)) {
-                    openUrl(ctx, "https://github.com/Finb/Bark")
+
+                // Documents card
+                CardBox {
+                    Text("文档与示例", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Spacer(Modifier.height(6.dp))
+                    Text("查看推送参数和常见问题", fontSize = 15.sp, fontWeight = FontWeight.Normal, color = c.secondary)
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DocButton("推送参数", R.drawable.ic_book_outline, Modifier.weight(1f)) {
+                            openUrl(ctx, "https://bark.day.app/#/tutorial")
+                        }
+                        DocButton("常见问题", R.drawable.ic_help_outline, Modifier.weight(1f)) {
+                            openUrl(ctx, "https://github.com/Finb/Bark")
+                        }
+                    }
                 }
             }
+        IosNavBar(
+            current.displayName, collapseFraction(scrollState.value.toFloat()),
+            trailing = {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(c.card)
+                        .border(0.5.dp, c.border, CircleShape)
+                        .pressClickable { showAddServer = true },
+                    contentAlignment = Alignment.Center
+                ) { ResIcon(R.drawable.ic_add, "添加私有服务器", Modifier.size(20.dp), c.text) }
+            }
+        )
+    }
+        }
+    ) { p ->
+        when (p) {
+            "servers" -> ServersPage(servers, current.id, onServersChange, onRegister) { subPage = null }
+            "encryption" -> EncryptionPage { subPage = null }
+            else -> RingtonePage { subPage = null }
         }
     }
 }
@@ -791,37 +820,13 @@ fun DocButton(label: String, icon: Int, modifier: Modifier = Modifier, onClick: 
 
 @Composable
 fun AddServerDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
-    val c = LocalBark.current
     var input by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = c.card,
-        title = { Text("添加服务器", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text) },
-        text = {
-            Column {
-                Text(
-                    "输入自建 Bark 服务器域名，如 bark.example.com。官方 api.day.app 仅支持 APNs，FCM 需自建服务端。",
-                    fontSize = 13.sp, color = c.secondary
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    input, { input = it }, singleLine = true,
-                    placeholder = { Text("bark.example.com", color = c.greyBase) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = c.background, unfocusedContainerColor = c.background,
-                        focusedBorderColor = c.border, unfocusedBorderColor = c.border,
-                        focusedTextColor = c.text, unfocusedTextColor = c.text
-                    )
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onAdd(input) }) { Text("添加", color = c.blueDarken1) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = c.secondary) }
-        }
+    IosInputDialog(
+        title = "添加私有服务器",
+        message = "输入自建 bark-server 地址。官方 api.day.app 仅支持 APNs，FCM 需自建服务端。",
+        value = input, placeholder = "https://bark.example.com",
+        onValueChange = { input = it }, onDismiss = onDismiss,
+        onConfirm = { onAdd(input) }
     )
 }
 

@@ -34,7 +34,12 @@ data class BarkColors(
     val command: Color, val flag: Color, val string: Color, val tabSelectedBg: Color,
     val greenBg: Color, val green: Color, val orangeBg: Color, val orange: Color,
     val greyDarken2: Color, val greyDarken3: Color, val greyLighten5: Color,
-    val switchGreen: Color
+    val switchGreen: Color,
+    // UIKit system colors used by the iOS-behaviour components (Ios.kt).
+    val highlight: Color, val alertBg: Color, val alertSeparator: Color,
+    val systemRed: Color, val systemBlue: Color,
+    /** UITabBar unselected item (systemGray). */
+    val tabUnselected: Color
 )
 
 // Exact values from Finb/Bark Bark/Assets.xcassets/Colors (v3 spec table).
@@ -46,7 +51,9 @@ private fun light() = BarkColors(
     Color(0xFF8250DF), Color(0xFFCF222E), Color(0xFF0A3069), Color(0xFFE8EAEE),
     Color(0xFF34C759).copy(alpha = 0.12f), Color(0xFF34C759), Color(0xFFFFEED6), Color(0xFFEF7D1A),
     Color(0xFF616161), Color(0xFF424242), Color(0xFFFAFAFA),
-    Color(0xFF34C759)
+    Color(0xFF34C759),
+    Color(0xFFD1D1D6), Color(0xFFF2F2F2), Color(0x4A3C3C43), Color(0xFFFF3B30), Color(0xFF007AFF),
+    Color(0xFF8E8E93)
 )
 private fun dark() = BarkColors(
     Color(0xFF000000), Color(0xFF161616), Color(0xFF2196F3), Color(0xFF42A5F5),
@@ -56,7 +63,9 @@ private fun dark() = BarkColors(
     Color(0xFFD2A8FF), Color(0xFFFF7B72), Color(0xFFA5D6FF), Color(0xFF2C2C2E),
     Color(0xFF34C759).copy(alpha = 0.12f), Color(0xFF34C759), Color(0xFF5C3C0F), Color(0xFFFFA040),
     Color(0xFFE0E0E0), Color(0xFFEEEEEE), Color(0xFF1C1C1C),
-    Color(0xFF30D158)
+    Color(0xFF30D158),
+    Color(0xFF3A3A3C), Color(0xFF2C2C2E), Color(0x99545458), Color(0xFFFF453A), Color(0xFF0A84FF),
+    Color(0xFF8E8E93)
 )
 
 val LocalBark = staticCompositionLocalOf<BarkColors> { light() }

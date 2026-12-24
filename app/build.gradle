@@ -12,8 +12,8 @@ android {
         applicationId "com.wright.bark"
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName "1.4.0"
+        versionCode 9
+        versionName "1.5.0"
         // Injected from CI env; local builds show "local" in Settings > Info.
         buildConfigField "String", "GITHUB_RUN_ID", "\"${System.getenv('GITHUB_RUN_ID') ?: 'local'}\""
     }
@@ -43,6 +43,8 @@ dependencies {
     implementation 'com.google.firebase:firebase-messaging'
     // History images (iOS MessageItemView uses Kingfisher).
     implementation 'io.coil-kt:coil-compose:2.7.0'
+    // Backdrop blur for the floating tab bar (UIVisualEffectView equivalent).
+    implementation 'dev.chrisbanes.haze:haze:1.2.2'
 
     // Real-UI screenshot test (Roborazzi + Robolectric native graphics), CI only.
     testImplementation 'junit:junit:4.13.2'
